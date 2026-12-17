@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useState,
 } from "react";
+import type { User } from "@supabase/supabase-js";
 import { CheckCircle2, Info, AlertCircle, X } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
@@ -21,6 +22,7 @@ export interface ReadingHistoryItem {
 
 export interface CommentItem {
   id: string;
+  userId?: string;
   author: string;
   text: string;
   createdAt: string;
@@ -35,10 +37,10 @@ export interface ReaderSettings {
 }
 
 export interface UserProfile {
+  id: string;
   name: string;
   email: string;
   avatarInitial: string;
-  mode: "local" | "supabase";
 }
 
 interface ToastItem {
@@ -47,8 +49,15 @@ interface ToastItem {
   type: "success" | "info" | "error";
 }
 
+interface AuthResult {
+  error?: string;
+  needsEmailVerification?: boolean;
+}
+
 interface AppContextValue {
   hydrated: boolean;
+  authLoading: boolean;
+  syncing: boolean;
   bookmarks: string[];
   isBookmarked: (slug: string) => boolean;
   toggleBookmark: (slug: string, title?: string) => void;
@@ -62,22 +71,20 @@ interface AppContextValue {
   rateComic: (slug: string, score: number) => void;
   comments: Record<string, CommentItem[]>;
   getComments: (comicSlug: string) => CommentItem[];
-  addComment: (comicSlug: string, text: string) => boolean;
+  loadComments: (comicSlug: string) => Promise<void>;
+  addComment: (comicSlug: string, text: string) => Promise<boolean>;
+  deleteComment: (comicSlug: string, commentId: string) => Promise<void>;
   readerSettings: ReaderSettings;
   updateReaderSettings: (partial: Partial<ReaderSettings>) => void;
   user: UserProfile | null;
-  loginLocal: (name: string, email?: string) => void;
-  loginSupabase: (
-    email: string,
-    password: string
-  ) => Promise<{ error?: string }>;
+  loginSupabase: (email: string, password: string) => Promise<AuthResult>;
   registerSupabase: (
     name: string,
     email: string,
     password: string
-  ) => Promise<{ error?: string }>;
+  ) => Promise<AuthResult>;
   logout: () => Promise<void>;
-  updateProfileName: (name: string) => void;
+  updateProfileName: (name: string) => Promise<void>;
   exportLibraryData: () => string;
   importLibraryData: (rawJson: string) => boolean;
   showToast: (message: string, type?: ToastItem["type"]) => void;
@@ -90,7 +97,6 @@ const STORAGE_KEYS = {
   ratings: "dikomik_ratings",
   comments: "dikomik_comments",
   reader: "dikomik_reader_settings",
-  user: "dikomik_user",
 };
 
 const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -126,8 +132,42 @@ function safeParse<T>(raw: string | null, fallback: T): T {
   }
 }
 
+function mapSupabaseAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("invalid login credentials")) {
+    return "Email atau kata sandi salah.";
+  }
+  if (lower.includes("email not confirmed")) {
+    return "Email belum diverifikasi. Silakan cek kotak masuk atau folder spam email kamu.";
+  }
+  if (lower.includes("user already registered")) {
+    return "Email ini sudah terdaftar. Silakan masuk dengan kata sandi kamu.";
+  }
+  if (lower.includes("password should be at least")) {
+    return "Kata sandi minimal harus 6 karakter.";
+  }
+  return message;
+}
+
+function toUserProfile(authUser: User, overrideName?: string): UserProfile {
+  const name =
+    overrideName?.trim() ||
+    (authUser.user_metadata?.name as string | undefined)?.trim() ||
+    authUser.email?.split("@")[0] ||
+    "Pembaca";
+  return {
+    id: authUser.id,
+    name,
+    email: authUser.email ?? "",
+    avatarInitial: name.slice(0, 1).toUpperCase(),
+  };
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [syncing, setSyncing] = useState(false);
+
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [history, setHistory] = useState<ReadingHistoryItem[]>([]);
   const [readChapters, setReadChapters] = useState<Record<string, string[]>>(
@@ -142,18 +182,159 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const persist = useCallback((key: string, value: unknown) => {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Ignore quota errors in private mode
+    }
+  }, []);
+
   const showToast = useCallback(
     (message: string, type: ToastItem["type"] = "success") => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 3200);
+      }, 3400);
     },
     []
   );
 
-  // Hydrate state from localStorage and optional Supabase session
+  const syncUserDataFromSupabase = useCallback(
+    async (authUser: User) => {
+      const client = getSupabaseClient();
+      if (!client) return;
+
+      setSyncing(true);
+      try {
+        // Push local anonymous bookmarks/history once if any exist before pulling canonical DB rows
+        const localBookmarks = safeParse<string[]>(
+          localStorage.getItem(STORAGE_KEYS.bookmarks),
+          []
+        );
+        const localHistory = safeParse<ReadingHistoryItem[]>(
+          localStorage.getItem(STORAGE_KEYS.history),
+          []
+        );
+
+        if (localBookmarks.length > 0) {
+          await client.from("user_bookmarks").upsert(
+            localBookmarks.map((slug) => ({
+              user_id: authUser.id,
+              comic_slug: slug,
+            })),
+            { onConflict: "user_id,comic_slug", ignoreDuplicates: true }
+          );
+        }
+
+        if (localHistory.length > 0) {
+          await client.from("reading_history").upsert(
+            localHistory.map((item) => ({
+              user_id: authUser.id,
+              comic_slug: item.comicSlug,
+              chapter_slug: item.chapterSlug,
+              chapter_label: item.chapterLabel,
+              page_index: item.pageIndex,
+              total_pages: item.totalPages,
+              updated_at: item.updatedAt,
+            })),
+            { onConflict: "user_id,comic_slug", ignoreDuplicates: true }
+          );
+        }
+
+        const [
+          profileRes,
+          bookmarksRes,
+          historyRes,
+          readRes,
+          ratingsRes,
+        ] = await Promise.all([
+          client
+            .from("profiles")
+            .select("display_name")
+            .eq("id", authUser.id)
+            .maybeSingle(),
+          client
+            .from("user_bookmarks")
+            .select("comic_slug")
+            .eq("user_id", authUser.id)
+            .order("created_at", { ascending: false }),
+          client
+            .from("reading_history")
+            .select(
+              "comic_slug, chapter_slug, chapter_label, page_index, total_pages, updated_at"
+            )
+            .eq("user_id", authUser.id)
+            .order("updated_at", { ascending: false })
+            .limit(60),
+          client
+            .from("read_chapters")
+            .select("comic_slug, chapter_slug")
+            .eq("user_id", authUser.id),
+          client
+            .from("comic_ratings")
+            .select("comic_slug, score")
+            .eq("user_id", authUser.id),
+        ]);
+
+        const profileName =
+          (profileRes.data?.display_name as string | undefined) || undefined;
+        setUser(toUserProfile(authUser, profileName));
+
+        if (!bookmarksRes.error && bookmarksRes.data) {
+          const nextBookmarks = bookmarksRes.data.map(
+            (r) => r.comic_slug as string
+          );
+          setBookmarks(nextBookmarks);
+          persist(STORAGE_KEYS.bookmarks, nextBookmarks);
+        }
+
+        if (!historyRes.error && historyRes.data) {
+          const nextHistory: ReadingHistoryItem[] = historyRes.data.map(
+            (r) => ({
+              comicSlug: r.comic_slug as string,
+              chapterSlug: r.chapter_slug as string,
+              chapterLabel: r.chapter_label as string,
+              pageIndex: Number(r.page_index) || 1,
+              totalPages: Number(r.total_pages) || 1,
+              updatedAt: r.updated_at as string,
+            })
+          );
+          setHistory(nextHistory);
+          persist(STORAGE_KEYS.history, nextHistory);
+        }
+
+        if (!readRes.error && readRes.data) {
+          const nextRead: Record<string, string[]> = {};
+          for (const row of readRes.data) {
+            const cSlug = row.comic_slug as string;
+            const chSlug = row.chapter_slug as string;
+            if (!nextRead[cSlug]) nextRead[cSlug] = [];
+            if (!nextRead[cSlug].includes(chSlug)) nextRead[cSlug].push(chSlug);
+          }
+          setReadChapters(nextRead);
+          persist(STORAGE_KEYS.readChapters, nextRead);
+        }
+
+        if (!ratingsRes.error && ratingsRes.data) {
+          const nextRatings: Record<string, number> = {};
+          for (const row of ratingsRes.data) {
+            nextRatings[row.comic_slug as string] = Number(row.score);
+          }
+          setRatings(nextRatings);
+          persist(STORAGE_KEYS.ratings, nextRatings);
+        }
+      } catch {
+        // Keep local cache if schema isn't migrated yet
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [persist]
+  );
+
+  // Hydrate state from localStorage + restore & subscribe to Supabase Auth session
   useEffect(() => {
     setBookmarks(safeParse(localStorage.getItem(STORAGE_KEYS.bookmarks), []));
     setHistory(safeParse(localStorage.getItem(STORAGE_KEYS.history), []));
@@ -170,36 +351,46 @@ export function Providers({ children }: { children: React.ReactNode }) {
         DEFAULT_READER_SETTINGS
       )
     );
-    setUser(safeParse(localStorage.getItem(STORAGE_KEYS.user), null));
+    setHydrated(true);
 
     const client = getSupabaseClient();
-    if (isSupabaseConfigured && client) {
-      client.auth.getUser().then(({ data }) => {
-        if (data.user) {
-          const displayName =
-            (data.user.user_metadata?.name as string | undefined) ||
-            data.user.email?.split("@")[0] ||
-            "Pembaca";
-          setUser({
-            name: displayName,
-            email: data.user.email ?? "",
-            avatarInitial: displayName.slice(0, 1).toUpperCase(),
-            mode: "supabase",
-          });
-        }
-      });
+    if (!isSupabaseConfigured || !client) {
+      setAuthLoading(false);
+      return;
     }
 
-    setHydrated(true);
-  }, []);
+    let active = true;
 
-  const persist = useCallback((key: string, value: unknown) => {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch {
-      // Ignore quota errors in private mode
-    }
-  }, []);
+    client.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const sessionUser = data.session?.user ?? null;
+      if (sessionUser) {
+        setUser(toUserProfile(sessionUser));
+        syncUserDataFromSupabase(sessionUser);
+      } else {
+        setUser(null);
+      }
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      const sessionUser = session?.user ?? null;
+      if (sessionUser) {
+        setUser(toUserProfile(sessionUser));
+        syncUserDataFromSupabase(sessionUser);
+      } else {
+        setUser(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [syncUserDataFromSupabase]);
 
   const isBookmarked = useCallback(
     (slug: string) => bookmarks.includes(slug),
@@ -208,20 +399,40 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const toggleBookmark = useCallback(
     (slug: string, title?: string) => {
-      setBookmarks((prev) => {
-        const exists = prev.includes(slug);
-        const next = exists ? prev.filter((s) => s !== slug) : [slug, ...prev];
-        persist(STORAGE_KEYS.bookmarks, next);
-        showToast(
-          exists
-            ? `${title ?? "Komik"} dihapus dari Library`
-            : `${title ?? "Komik"} disimpan ke Library`,
-          exists ? "info" : "success"
-        );
-        return next;
-      });
+      const exists = bookmarks.includes(slug);
+      const next = exists
+        ? bookmarks.filter((s) => s !== slug)
+        : [slug, ...bookmarks];
+      setBookmarks(next);
+      persist(STORAGE_KEYS.bookmarks, next);
+
+      const client = getSupabaseClient();
+      if (user && client) {
+        const op = exists
+          ? client
+              .from("user_bookmarks")
+              .delete()
+              .eq("user_id", user.id)
+              .eq("comic_slug", slug)
+          : client.from("user_bookmarks").upsert(
+              { user_id: user.id, comic_slug: slug },
+              { onConflict: "user_id,comic_slug" }
+            );
+        op.then(({ error }) => {
+          if (error) {
+            showToast("Gagal menyinkronkan bookmark ke database.", "error");
+          }
+        });
+      }
+
+      showToast(
+        exists
+          ? `${title ?? "Komik"} dihapus dari Library`
+          : `${title ?? "Komik"} disimpan ke Library`,
+        exists ? "info" : "success"
+      );
     },
-    [persist, showToast]
+    [bookmarks, persist, showToast, user]
   );
 
   const getReadChapters = useCallback(
@@ -231,9 +442,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const recordReadingProgress = useCallback(
     (item: Omit<ReadingHistoryItem, "updatedAt">) => {
+      const nowIso = new Date().toISOString();
       const updatedItem: ReadingHistoryItem = {
         ...item,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
 
       setHistory((prev) => {
@@ -253,8 +465,40 @@ export function Providers({ children }: { children: React.ReactNode }) {
         persist(STORAGE_KEYS.readChapters, next);
         return next;
       });
+
+      const client = getSupabaseClient();
+      if (user && client) {
+        client
+          .from("reading_history")
+          .upsert(
+            {
+              user_id: user.id,
+              comic_slug: item.comicSlug,
+              chapter_slug: item.chapterSlug,
+              chapter_label: item.chapterLabel,
+              page_index: item.pageIndex,
+              total_pages: item.totalPages,
+              updated_at: nowIso,
+            },
+            { onConflict: "user_id,comic_slug" }
+          )
+          .then(() => {});
+
+        client
+          .from("read_chapters")
+          .upsert(
+            {
+              user_id: user.id,
+              comic_slug: item.comicSlug,
+              chapter_slug: item.chapterSlug,
+              read_at: nowIso,
+            },
+            { onConflict: "user_id,comic_slug,chapter_slug" }
+          )
+          .then(() => {});
+      }
     },
-    [persist]
+    [persist, user]
   );
 
   const removeHistoryItem = useCallback(
@@ -264,16 +508,37 @@ export function Providers({ children }: { children: React.ReactNode }) {
         persist(STORAGE_KEYS.history, next);
         return next;
       });
+
+      const client = getSupabaseClient();
+      if (user && client) {
+        client
+          .from("reading_history")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("comic_slug", comicSlug)
+          .then(() => {});
+      }
+
       showToast("Riwayat komik dihapus", "info");
     },
-    [persist, showToast]
+    [persist, showToast, user]
   );
 
   const clearHistory = useCallback(() => {
     setHistory([]);
     persist(STORAGE_KEYS.history, []);
+
+    const client = getSupabaseClient();
+    if (user && client) {
+      client
+        .from("reading_history")
+        .delete()
+        .eq("user_id", user.id)
+        .then(() => {});
+    }
+
     showToast("Semua riwayat baca dibersihkan", "info");
-  }, [persist, showToast]);
+  }, [persist, showToast, user]);
 
   const rateComic = useCallback(
     (slug: string, score: number) => {
@@ -283,9 +548,30 @@ export function Providers({ children }: { children: React.ReactNode }) {
         persist(STORAGE_KEYS.ratings, next);
         return next;
       });
+
+      const client = getSupabaseClient();
+      if (user && client) {
+        client
+          .from("comic_ratings")
+          .upsert(
+            {
+              user_id: user.id,
+              comic_slug: slug,
+              score: clamped,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "user_id,comic_slug" }
+          )
+          .then(({ error }) => {
+            if (error) {
+              showToast("Gagal menyimpan rating ke database.", "error");
+            }
+          });
+      }
+
       showToast(`Rating ${clamped}/10 tersimpan`, "success");
     },
-    [persist, showToast]
+    [persist, showToast, user]
   );
 
   const getComments = useCallback(
@@ -293,20 +579,93 @@ export function Providers({ children }: { children: React.ReactNode }) {
     [comments]
   );
 
+  const loadComments = useCallback(async (comicSlug: string) => {
+    const client = getSupabaseClient();
+    if (!isSupabaseConfigured || !client) return;
+
+    const { data, error } = await client
+      .from("comments")
+      .select("id, user_id, author_name, content, created_at")
+      .eq("comic_slug", comicSlug)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    if (!error && data) {
+      const mapped: CommentItem[] = data.map((row) => ({
+        id: row.id as string,
+        userId: row.user_id as string,
+        author: row.author_name as string,
+        text: row.content as string,
+        createdAt: row.created_at as string,
+      }));
+      setComments((prev) => ({
+        ...prev,
+        [comicSlug]: mapped,
+      }));
+    }
+  }, []);
+
   const addComment = useCallback(
-    (comicSlug: string, text: string) => {
+    async (comicSlug: string, text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
-      const author = user?.name || "Pembaca Tamu";
-      const newComment: CommentItem = {
+
+      const client = getSupabaseClient();
+      if (isSupabaseConfigured && client) {
+        if (!user) {
+          showToast(
+            "Silakan masuk ke akun terlebih dahulu untuk mengirim komentar.",
+            "info"
+          );
+          return false;
+        }
+
+        const { data, error } = await client
+          .from("comments")
+          .insert({
+            comic_slug: comicSlug,
+            user_id: user.id,
+            author_name: user.name,
+            content: trimmed,
+          })
+          .select("id, user_id, author_name, content, created_at")
+          .single();
+
+        if (error || !data) {
+          showToast(
+            "Gagal mengirim komentar ke database Supabase.",
+            "error"
+          );
+          return false;
+        }
+
+        const created: CommentItem = {
+          id: data.id as string,
+          userId: data.user_id as string,
+          author: data.author_name as string,
+          text: data.content as string,
+          createdAt: data.created_at as string,
+        };
+
+        setComments((prev) => ({
+          ...prev,
+          [comicSlug]: [created, ...(prev[comicSlug] ?? [])],
+        }));
+        showToast("Komentar berhasil dikirim", "success");
+        return true;
+      }
+
+      const fallbackComment: CommentItem = {
         id: `c-${Date.now()}`,
-        author,
+        author: user?.name || "Pembaca",
         text: trimmed,
         createdAt: new Date().toISOString(),
       };
       setComments((prev) => {
-        const existing = prev[comicSlug] ?? [];
-        const next = { ...prev, [comicSlug]: [newComment, ...existing] };
+        const next = {
+          ...prev,
+          [comicSlug]: [fallbackComment, ...(prev[comicSlug] ?? [])],
+        };
         persist(STORAGE_KEYS.comments, next);
         return next;
       });
@@ -314,6 +673,31 @@ export function Providers({ children }: { children: React.ReactNode }) {
       return true;
     },
     [persist, showToast, user]
+  );
+
+  const deleteComment = useCallback(
+    async (comicSlug: string, commentId: string) => {
+      const client = getSupabaseClient();
+      if (user && client) {
+        const { error } = await client
+          .from("comments")
+          .delete()
+          .eq("id", commentId)
+          .eq("user_id", user.id);
+
+        if (error) {
+          showToast("Gagal menghapus komentar.", "error");
+          return;
+        }
+      }
+
+      setComments((prev) => ({
+        ...prev,
+        [comicSlug]: (prev[comicSlug] ?? []).filter((c) => c.id !== commentId),
+      }));
+      showToast("Komentar dihapus", "info");
+    },
+    [showToast, user]
   );
 
   const updateReaderSettings = useCallback(
@@ -327,106 +711,134 @@ export function Providers({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
-  const loginLocal = useCallback(
-    (name: string, email = "pembaca@dikomik.local") => {
-      const cleanName = name.trim() || "Pembaca DiKOMIK";
-      const profile: UserProfile = {
-        name: cleanName,
-        email: email.trim() || "pembaca@dikomik.local",
-        avatarInitial: cleanName.slice(0, 1).toUpperCase(),
-        mode: "local",
-      };
-      setUser(profile);
-      persist(STORAGE_KEYS.user, profile);
-      showToast(`Selamat datang, ${cleanName}!`, "success");
-    },
-    [persist, showToast]
-  );
-
   const loginSupabase = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string): Promise<AuthResult> => {
       const client = getSupabaseClient();
       if (!client) {
-        return { error: "Supabase belum dikonfigurasi." };
+        return {
+          error:
+            "Environment variable Supabase belum dikonfigurasi di project ini.",
+        };
       }
+
       const { data, error } = await client.auth.signInWithPassword({
-        email,
+        email: email.trim(),
         password,
       });
+
       if (error || !data.user) {
-        return { error: error?.message ?? "Gagal masuk ke akun." };
+        return {
+          error: mapSupabaseAuthError(error?.message ?? "Gagal masuk ke akun."),
+        };
       }
-      const name =
-        (data.user.user_metadata?.name as string | undefined) ||
-        email.split("@")[0];
-      const profile: UserProfile = {
-        name,
-        email: data.user.email ?? email,
-        avatarInitial: name.slice(0, 1).toUpperCase(),
-        mode: "supabase",
-      };
+
+      const profile = toUserProfile(data.user);
       setUser(profile);
-      persist(STORAGE_KEYS.user, profile);
-      showToast(`Berhasil masuk sebagai ${name}`, "success");
+      await syncUserDataFromSupabase(data.user);
+      showToast(`Berhasil masuk sebagai ${profile.name}`, "success");
       return {};
     },
-    [persist, showToast]
+    [showToast, syncUserDataFromSupabase]
   );
 
   const registerSupabase = useCallback(
-    async (name: string, email: string, password: string) => {
+    async (
+      name: string,
+      email: string,
+      password: string
+    ): Promise<AuthResult> => {
       const client = getSupabaseClient();
       if (!client) {
-        return { error: "Supabase belum dikonfigurasi." };
-      }
-      const { data, error } = await client.auth.signUp({
-        email,
-        password,
-        options: { data: { name } },
-      });
-      if (error) {
-        return { error: error.message };
-      }
-      if (data.user) {
-        const profile: UserProfile = {
-          name,
-          email,
-          avatarInitial: name.slice(0, 1).toUpperCase(),
-          mode: "supabase",
+        return {
+          error:
+            "Environment variable Supabase belum dikonfigurasi di project ini.",
         };
-        setUser(profile);
-        persist(STORAGE_KEYS.user, profile);
       }
-      showToast("Akun berhasil dibuat!", "success");
+
+      const cleanName = name.trim() || email.split("@")[0] || "Pembaca";
+      const redirectUrl =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/auth/callback`
+          : undefined;
+
+      const { data, error } = await client.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { name: cleanName },
+          emailRedirectTo: redirectUrl,
+        },
+      });
+
+      if (error) {
+        return { error: mapSupabaseAuthError(error.message) };
+      }
+
+      if (data.user && !data.session) {
+        showToast(
+          "Akun dibuat! Cek email kamu untuk tautan verifikasi.",
+          "info"
+        );
+        return { needsEmailVerification: true };
+      }
+
+      if (data.user && data.session) {
+        await client.from("profiles").upsert({
+          id: data.user.id,
+          display_name: cleanName,
+          email: data.user.email ?? email.trim(),
+          updated_at: new Date().toISOString(),
+        });
+        setUser(toUserProfile(data.user, cleanName));
+        await syncUserDataFromSupabase(data.user);
+      }
+
+      showToast("Akun berhasil dibuat & terhubung ke database!", "success");
       return {};
     },
-    [persist, showToast]
+    [showToast, syncUserDataFromSupabase]
   );
 
   const logout = useCallback(async () => {
     const client = getSupabaseClient();
-    if (user?.mode === "supabase" && client) {
+    if (client) {
       await client.auth.signOut();
     }
     setUser(null);
-    localStorage.removeItem(STORAGE_KEYS.user);
     showToast("Kamu telah keluar dari akun", "info");
-  }, [showToast, user]);
+  }, [showToast]);
 
   const updateProfileName = useCallback(
-    (name: string) => {
+    async (name: string) => {
       const clean = name.trim();
+      const client = getSupabaseClient();
       if (!clean || !user) return;
-      const updated: UserProfile = {
+
+      if (client) {
+        const [{ error: authErr }, { error: dbErr }] = await Promise.all([
+          client.auth.updateUser({ data: { name: clean } }),
+          client.from("profiles").upsert({
+            id: user.id,
+            display_name: clean,
+            email: user.email,
+            updated_at: new Date().toISOString(),
+          }),
+        ]);
+
+        if (authErr || dbErr) {
+          showToast("Gagal memperbarui nama profil di database.", "error");
+          return;
+        }
+      }
+
+      setUser({
         ...user,
         name: clean,
         avatarInitial: clean.slice(0, 1).toUpperCase(),
-      };
-      setUser(updated);
-      persist(STORAGE_KEYS.user, updated);
-      showToast("Nama profil diperbarui", "success");
+      });
+      showToast("Nama profil diperbarui di database", "success");
     },
-    [persist, showToast, user]
+    [showToast, user]
   );
 
   const exportLibraryData = useCallback(() => {
@@ -483,6 +895,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         hydrated,
+        authLoading,
+        syncing,
         bookmarks,
         isBookmarked,
         toggleBookmark,
@@ -496,11 +910,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
         rateComic,
         comments,
         getComments,
+        loadComments,
         addComment,
+        deleteComment,
         readerSettings,
         updateReaderSettings,
         user,
-        loginLocal,
         loginSupabase,
         registerSupabase,
         logout,

@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   Bookmark,
-  BookOpen,
   Check,
-  Cloud,
-  HardDrive,
+  Database,
   LogOut,
+  MailCheck,
+  RefreshCw,
   User as UserIcon,
   X,
 } from "lucide-react";
@@ -23,10 +24,11 @@ interface AccountModalProps {
 export default function AccountModal({ open, onClose }: AccountModalProps) {
   const {
     user,
+    authLoading,
+    syncing,
     bookmarks,
     history,
     readChapters,
-    loginLocal,
     loginSupabase,
     registerSupabase,
     logout,
@@ -39,11 +41,15 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
   const [password, setPassword] = useState("");
   const [editName, setEditName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(
+    null
+  );
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (user) {
       setEditName(user.name);
+      setVerificationEmail(null);
     }
   }, [user]);
 
@@ -68,15 +74,19 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
     setError(null);
 
     if (!isSupabaseConfigured) {
-      const displayName =
-        name.trim() || email.split("@")[0] || "Pembaca DiKOMIK";
-      loginLocal(displayName, email || "pembaca@dikomik.local");
-      onClose();
+      setError(
+        "Supabase belum terhubung. Tambahkan NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY di Vercel Environment Variables."
+      );
       return;
     }
 
     if (!email.trim() || !password.trim()) {
       setError("Email dan kata sandi wajib diisi.");
+      return;
+    }
+
+    if (tab === "register" && password.length < 6) {
+      setError("Kata sandi minimal harus 6 karakter.");
       return;
     }
 
@@ -95,6 +105,12 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
       setError(result.error);
       return;
     }
+
+    if (result.needsEmailVerification) {
+      setVerificationEmail(email.trim());
+      return;
+    }
+
     onClose();
   }
 
@@ -102,7 +118,7 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Akun Pembaca"
+      aria-label="Akun DiKOMIK"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
@@ -120,10 +136,10 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
               <h2 className="font-display text-lg font-semibold leading-tight">
                 {user ? "Profil Pembaca" : "Akun DiKOMIK"}
               </h2>
-              <p className="text-xs text-white/50">
+              <p className="text-xs text-white/55">
                 {isSupabaseConfigured
-                  ? "Sinkronisasi Cloud Supabase Aktif"
-                  : "Mode Penyimpanan Lokal Browser"}
+                  ? "Terhubung ke Database Supabase"
+                  : "Menunggu Konfigurasi Supabase"}
               </p>
             </div>
           </div>
@@ -137,7 +153,12 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
           </button>
         </div>
 
-        {user ? (
+        {authLoading ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-white/60">
+            <RefreshCw className="h-4 w-4 animate-spin text-accent" />
+            Memeriksa sesi database...
+          </div>
+        ) : user ? (
           <div className="mt-5 space-y-5">
             {/* User Card */}
             <div className="flex items-center gap-3.5 rounded-xl bg-white/5 p-4">
@@ -148,15 +169,10 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
                 <p className="truncate font-semibold text-white">{user.name}</p>
                 <p className="truncate text-xs text-white/50">{user.email}</p>
                 <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
-                  {user.mode === "supabase" ? (
-                    <>
-                      <Cloud className="h-3 w-3" /> Cloud Sync
-                    </>
-                  ) : (
-                    <>
-                      <HardDrive className="h-3 w-3" /> Profil Lokal
-                    </>
-                  )}
+                  <Database className="h-3 w-3" />
+                  {syncing
+                    ? "Menyinkronkan data..."
+                    : "Database Supabase Aktif"}
                 </span>
               </div>
             </div>
@@ -185,9 +201,9 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
 
             {/* Edit Name */}
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                updateProfileName(editName);
+                await updateProfileName(editName);
               }}
               className="flex gap-2"
             >
@@ -218,8 +234,8 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
                 Buka Library
               </Link>
               <button
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   onClose();
                 }}
                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white/80 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
@@ -229,50 +245,95 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
               </button>
             </div>
           </div>
+        ) : verificationEmail ? (
+          <div className="mt-5 space-y-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/15 text-accent">
+              <MailCheck className="h-6 w-6" />
+            </div>
+            <h3 className="font-display text-lg font-bold text-white">
+              Cek Email Verifikasi Kamu
+            </h3>
+            <p className="text-xs leading-relaxed text-white/70">
+              Tautan aktivasi akun telah dikirim ke{" "}
+              <span className="font-semibold text-white">
+                {verificationEmail}
+              </span>
+              . Klik tautan tersebut lalu masuk kembali.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setVerificationEmail(null);
+                setTab("login");
+              }}
+              className="w-full rounded-lg bg-accent py-2.5 text-sm font-semibold text-background hover:opacity-90"
+            >
+              Kembali ke Halaman Masuk
+            </button>
+          </div>
         ) : (
           <div className="mt-5 space-y-4">
-            {/* Mode info */}
-            <div className="rounded-xl border border-accent/20 bg-accent/10 p-3 text-xs leading-relaxed text-white/80">
-              {isSupabaseConfigured
-                ? "Masuk atau daftar untuk menyinkronkan bookmark dan riwayat baca di semua perangkat."
-                : "Bookmark dan riwayat bacamu tersimpan otomatis di browser ini. Masuk dengan profil lokal untuk memberi nama pada komentarmu."}
-            </div>
-
-            {isSupabaseConfigured && (
-              <div className="grid grid-cols-2 gap-2 rounded-lg bg-white/5 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab("login");
-                    setError(null);
-                  }}
-                  className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
-                    tab === "login"
-                      ? "bg-accent text-background"
-                      : "text-white/70 hover:text-white"
-                  }`}
-                >
-                  Masuk
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab("register");
-                    setError(null);
-                  }}
-                  className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
-                    tab === "register"
-                      ? "bg-accent text-background"
-                      : "text-white/70 hover:text-white"
-                  }`}
-                >
-                  Daftar
-                </button>
+            {isSupabaseConfigured ? (
+              <div className="rounded-xl border border-accent/25 bg-accent/10 p-3 text-xs leading-relaxed text-white/85">
+                Masuk atau buat akun untuk menyimpan bookmark, riwayat baca,
+                rating, dan komentar langsung ke database Supabase.
+              </div>
+            ) : (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs leading-relaxed text-amber-100">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <div>
+                  <p className="font-semibold text-amber-200">
+                    Env Supabase belum terpasang
+                  </p>
+                  <p className="mt-0.5 text-amber-100/80">
+                    Tambahkan{" "}
+                    <code className="rounded bg-black/30 px-1">
+                      NEXT_PUBLIC_SUPABASE_URL
+                    </code>{" "}
+                    dan{" "}
+                    <code className="rounded bg-black/30 px-1">
+                      NEXT_PUBLIC_SUPABASE_ANON_KEY
+                    </code>{" "}
+                    di Vercel Environment Variables lalu redeploy.
+                  </p>
+                </div>
               </div>
             )}
 
+            {/* Auth Tabs */}
+            <div className="grid grid-cols-2 gap-2 rounded-lg bg-white/5 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("login");
+                  setError(null);
+                }}
+                className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
+                  tab === "login"
+                    ? "bg-accent text-background"
+                    : "text-white/70 hover:text-white"
+                }`}
+              >
+                Masuk
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("register");
+                  setError(null);
+                }}
+                className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
+                  tab === "register"
+                    ? "bg-accent text-background"
+                    : "text-white/70 hover:text-white"
+                }`}
+              >
+                Daftar
+              </button>
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-3">
-              {(tab === "register" || !isSupabaseConfigured) && (
+              {tab === "register" && (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-white/70">
                     Nama Pembaca
@@ -289,10 +350,11 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-white/70">
-                  Email {!isSupabaseConfigured && "(Opsional)"}
+                  Email
                 </label>
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="nama@email.com"
@@ -300,20 +362,20 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
                 />
               </div>
 
-              {isSupabaseConfigured && (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-white/70">
-                    Kata Sandi
-                  </label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimal 6 karakter"
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Kata Sandi
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+                />
+              </div>
 
               {error && (
                 <p className="rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
@@ -323,32 +385,16 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
 
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full rounded-lg bg-accent py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                disabled={submitting || !isSupabaseConfigured}
+                className="w-full rounded-lg bg-accent py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting
-                  ? "Memproses..."
-                  : isSupabaseConfigured
-                  ? tab === "login"
-                    ? "Masuk Sekarang"
-                    : "Buat Akun"
-                  : "Mulai Membaca dengan Profil"}
+                  ? "Menghubungkan ke Supabase..."
+                  : tab === "login"
+                  ? "Masuk ke Akun"
+                  : "Buat Akun Baru"}
               </button>
             </form>
-
-            {!isSupabaseConfigured && (
-              <button
-                type="button"
-                onClick={() => {
-                  loginLocal("Pembaca Tamu");
-                  onClose();
-                }}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 py-2.5 text-sm font-medium text-white/80 transition-colors hover:bg-white/10"
-              >
-                <BookOpen className="h-4 w-4 text-accent" />
-                Lanjut sebagai Pembaca Tamu
-              </button>
-            )}
           </div>
         )}
       </div>
