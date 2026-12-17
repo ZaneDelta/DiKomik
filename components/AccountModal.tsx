@@ -275,8 +275,7 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
           <div className="mt-5 space-y-4">
             {isSupabaseConfigured ? (
               <div className="rounded-xl border border-accent/25 bg-accent/10 p-3 text-xs leading-relaxed text-white/85">
-                Masuk atau daftar akun supaya daftar favorit, riwayat baca,
-                rating, dan komentarmu tetap tersimpan meski ganti perangkat.
+                Masuk atau daftar akun untuk menyimpan daftar favoritmu.
               </div>
             ) : (
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs leading-relaxed text-amber-100">
