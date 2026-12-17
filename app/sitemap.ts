@@ -1,7 +1,9 @@
 import type { MetadataRoute } from "next";
-import { getAllComics } from "@/lib/comics";
+import { fetchCatalogComics } from "@/lib/comics-db";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export const dynamic = "force-dynamic";
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
   const staticRoutes = [
     "/home",
@@ -18,7 +20,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: route === "/home" ? 1 : 0.7,
   }));
 
-  const comicRoutes = getAllComics().map((comic) => ({
+  const comics = await fetchCatalogComics();
+  const comicRoutes = comics.map((comic) => ({
     url: `${siteUrl}/comic/${comic.slug}`,
     lastModified: new Date(comic.updatedAt),
     changeFrequency: "weekly" as const,

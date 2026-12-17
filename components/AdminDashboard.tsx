@@ -137,7 +137,6 @@ export default function AdminDashboard() {
   const {
     user,
     authLoading,
-    catalogComics,
     refreshCatalog,
     loginSupabase,
     logout,
@@ -1518,10 +1517,12 @@ export default function AdminDashboard() {
             <div className="rounded-xl border border-white/10 bg-surface p-5">
               <p className="text-xs text-white/55">Total Komik Tayang</p>
               <p className="mt-1 font-display text-3xl font-bold text-accent">
-                {catalogComics.length}
+                {dbComics.length}
               </p>
               <p className="mt-1 text-[11px] text-white/45">
-                {dbComics.length} hasil upload admin
+                {dbComics.length > 0
+                  ? "Aktif di katalog live"
+                  : "Belum ada komik"}
               </p>
             </div>
             <div className="rounded-xl border border-white/10 bg-surface p-5">

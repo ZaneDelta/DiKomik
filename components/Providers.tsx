@@ -62,6 +62,7 @@ interface AuthResult {
 interface AppContextValue {
   hydrated: boolean;
   authLoading: boolean;
+  catalogLoading: boolean;
   syncing: boolean;
   catalogComics: Comic[];
   catalogBanners: Banner[];
@@ -217,8 +218,11 @@ function toUserProfile(authUser: User, overrideName?: string): UserProfile {
 export function Providers({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [catalogLoading, setCatalogLoading] = useState(isSupabaseConfigured);
   const [syncing, setSyncing] = useState(false);
-  const [catalogComics, setCatalogComics] = useState<Comic[]>(dummyComics);
+  const [catalogComics, setCatalogComics] = useState<Comic[]>(
+    isSupabaseConfigured ? [] : dummyComics
+  );
   const [catalogBanners, setCatalogBanners] = useState<Banner[]>(dummyBanners);
 
   const [bookmarks, setBookmarks] = useState<string[]>([]);
@@ -227,8 +231,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     {}
   );
   const [ratings, setRatings] = useState<Record<string, number>>({});
-  const [comments, setComments] =
-    useState<Record<string, CommentItem[]>>(DEFAULT_COMMENTS);
+  const [comments, setComments] = useState<Record<string, CommentItem[]>>(
+    isSupabaseConfigured ? {} : DEFAULT_COMMENTS
+  );
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(
     DEFAULT_READER_SETTINGS
   );
@@ -245,12 +250,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshCatalog = useCallback(async () => {
-    const [comics, banners] = await Promise.all([
-      fetchCatalogComics(),
-      fetchActiveBanners(),
-    ]);
-    setCatalogComics(comics);
-    setCatalogBanners(banners);
+    try {
+      const [comics, banners] = await Promise.all([
+        fetchCatalogComics(),
+        fetchActiveBanners(),
+      ]);
+      setCatalogComics(comics);
+      setCatalogBanners(banners);
+    } finally {
+      setCatalogLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -419,7 +428,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
       )
     );
     setComments(
-      safeParse(localStorage.getItem(STORAGE_KEYS.comments), DEFAULT_COMMENTS)
+      safeParse(
+        localStorage.getItem(STORAGE_KEYS.comments),
+        isSupabaseConfigured ? {} : DEFAULT_COMMENTS
+      )
     );
     setReaderSettings(
       safeParse(
@@ -1033,6 +1045,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       value={{
         hydrated,
         authLoading,
+        catalogLoading,
         syncing,
         catalogComics,
         catalogBanners,

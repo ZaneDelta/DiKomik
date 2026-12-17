@@ -19,7 +19,8 @@ import type { ComicCategory } from "@/lib/data";
 const COMICS_PER_PAGE = 12;
 
 export default function HomePage() {
-  const { hydrated, history, catalogComics, catalogBanners } = useApp();
+  const { hydrated, catalogLoading, history, catalogComics, catalogBanners } =
+    useApp();
 
   const [activeCategory, setActiveCategory] =
     useState<ComicCategory>("Project");
@@ -326,11 +327,37 @@ export default function HomePage() {
       </div>
 
       {/* Comic grid */}
-      <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-        {visibleComics.map((comic) => (
-          <ComicCard key={comic.id} comic={comic} />
-        ))}
-      </div>
+      {catalogLoading && allComics.length === 0 ? (
+        <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="animate-pulse">
+              <div className="aspect-[3/4] w-full rounded-lg bg-white/5" />
+              <div className="mx-auto mt-3 h-4 w-3/4 rounded bg-white/5" />
+              <div className="mt-2.5 h-8 w-full rounded bg-white/5" />
+            </div>
+          ))}
+        </div>
+      ) : visibleComics.length > 0 ? (
+        <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {visibleComics.map((comic) => (
+            <ComicCard key={comic.id} comic={comic} />
+          ))}
+        </div>
+      ) : (
+        <div className="mt-8 flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-surface/60 px-6 py-16 text-center">
+          <BookOpen className="h-10 w-10 text-white/30" />
+          <h2 className="mt-4 font-display text-lg font-semibold text-white">
+            {allComics.length === 0
+              ? "Belum ada komik yang tayang"
+              : `Belum ada komik di kategori ${activeCategory}`}
+          </h2>
+          <p className="mt-1 max-w-md text-sm text-white/55">
+            {allComics.length === 0
+              ? "Koleksi komik terbaru sedang disiapkan. Nantikan pembaruan dari tim DiKOMIK segera!"
+              : "Coba pilih kategori lain di atas atau cek kembali nanti."}
+          </p>
+        </div>
+      )}
 
       {/* Pagination */}
       {totalPages > 1 && (
