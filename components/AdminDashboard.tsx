@@ -1,0 +1,2259 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  CheckCircle2,
+  Edit3,
+  ExternalLink,
+  FilePlus2,
+  Image as ImageIcon,
+  Inbox,
+  KeyRound,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldAlert,
+  Trash2,
+  Upload,
+  Users,
+} from "lucide-react";
+import { useApp } from "@/components/Providers";
+import { ALL_CATEGORIES, ALL_GENRES, ALL_STATUSES, ALL_TYPES } from "@/lib/comics";
+import { slugify } from "@/lib/comics-db";
+import type { ComicCategory, ComicStatus, ComicType } from "@/lib/data";
+import { getSupabaseClient } from "@/lib/supabase";
+
+type AdminTab =
+  | "overview"
+  | "comics"
+  | "chapters"
+  | "comments"
+  | "inbox"
+  | "users";
+
+interface DbComicRow {
+  id: string;
+  slug: string;
+  title: string;
+  alt_title: string | null;
+  synopsis: string;
+  author: string;
+  artist: string;
+  category: ComicCategory;
+  type: ComicType;
+  status: ComicStatus;
+  genres: string[];
+  rating: number;
+  views: number;
+  release_year: number;
+  featured: boolean;
+  cover_url: string;
+  updated_at: string;
+  chapters?: {
+    id: string;
+    slug: string;
+    chapter_number: number;
+    chapter_label: string;
+    title: string;
+    read_time: string;
+    published_at: string;
+    chapter_pages?: { id: string }[];
+  }[];
+}
+
+interface DbCommentRow {
+  id: string;
+  comic_slug: string;
+  user_id: string;
+  author_name: string;
+  content: string;
+  created_at: string;
+}
+
+interface DbBannerRow {
+  id: string;
+  image_url: string;
+  href: string | null;
+  alt: string;
+  badge: string | null;
+  sort_order: number;
+  is_active: boolean;
+}
+
+interface DbMessageRow {
+  id: string;
+  name: string;
+  email: string;
+  topic: string;
+  message: string;
+  status: "unread" | "read" | "resolved";
+  created_at: string;
+}
+
+interface DbProfileRow {
+  id: string;
+  display_name: string;
+  email: string | null;
+  role: "user" | "admin";
+  updated_at: string;
+}
+
+const EMPTY_COMIC_FORM = {
+  id: "",
+  title: "",
+  slug: "",
+  altTitle: "",
+  category: "Project" as ComicCategory,
+  type: "Manhwa" as ComicType,
+  status: "Ongoing" as ComicStatus,
+  author: "",
+  artist: "",
+  releaseYear: 2026,
+  rating: 4.5,
+  featured: false,
+  genres: ["Action"] as string[],
+  synopsis: "",
+  coverUrl: "",
+};
+
+export default function AdminDashboard() {
+  const {
+    user,
+    authLoading,
+    catalogComics,
+    refreshCatalog,
+    loginSupabase,
+    logout,
+    changePassword,
+    showToast,
+  } = useApp();
+
+  // Admin Login Gate State
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  // Dashboard Navigation & Data
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const [loadingData, setLoadingData] = useState(false);
+  const [dbComics, setDbComics] = useState<DbComicRow[]>([]);
+  const [dbComments, setDbComments] = useState<DbCommentRow[]>([]);
+  const [dbBanners, setDbBanners] = useState<DbBannerRow[]>([]);
+  const [dbMessages, setDbMessages] = useState<DbMessageRow[]>([]);
+  const [dbProfiles, setDbProfiles] = useState<DbProfileRow[]>([]);
+
+  // Comic Form State
+  const [comicForm, setComicForm] = useState(EMPTY_COMIC_FORM);
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [savingComic, setSavingComic] = useState(false);
+  const [comicSearch, setComicSearch] = useState("");
+
+  // Chapter Form State
+  const [selectedComicId, setSelectedComicId] = useState("");
+  const [chapterNumber, setChapterNumber] = useState("1");
+  const [chapterLabel, setChapterLabel] = useState("Chapter 01");
+  const [chapterTitle, setChapterTitle] = useState("");
+  const [chapterReadTime, setChapterReadTime] = useState("5 menit");
+  const [chapterDate, setChapterDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [pageFiles, setPageFiles] = useState<File[]>([]);
+  const [pageUrlsText, setPageUrlsText] = useState("");
+  const [savingChapter, setSavingChapter] = useState(false);
+
+  // Comments Search
+  const [commentQuery, setCommentQuery] = useState("");
+
+  // Banner Form
+  const [bannerAlt, setBannerAlt] = useState("");
+  const [bannerHref, setBannerHref] = useState("");
+  const [bannerBadge, setBannerBadge] = useState("Sponsor");
+  const [bannerImageUrl, setBannerImageUrl] = useState("");
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [savingBanner, setSavingBanner] = useState(false);
+
+  // Security Password Form
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const loadAllAdminData = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (!client || !user?.isAdmin) return;
+
+    setLoadingData(true);
+    try {
+      const [comicsRes, commentsRes, bannersRes, messagesRes, profilesRes] =
+        await Promise.all([
+          client
+            .from("comics")
+            .select(
+              "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, chapter_pages(id))"
+            )
+            .order("updated_at", { ascending: false }),
+          client
+            .from("comments")
+            .select("id, comic_slug, user_id, author_name, content, created_at")
+            .order("created_at", { ascending: false })
+            .limit(100),
+          client
+            .from("banners")
+            .select("id, image_url, href, alt, badge, sort_order, is_active")
+            .order("sort_order", { ascending: true })
+            .order("created_at", { ascending: false }),
+          client
+            .from("contact_messages")
+            .select("id, name, email, topic, message, status, created_at")
+            .order("created_at", { ascending: false })
+            .limit(100),
+          client
+            .from("profiles")
+            .select("id, display_name, email, role, updated_at")
+            .order("updated_at", { ascending: false }),
+        ]);
+
+      if (!comicsRes.error && comicsRes.data) {
+        const list = comicsRes.data as unknown as DbComicRow[];
+        setDbComics(list);
+        if (!selectedComicId && list.length > 0) {
+          setSelectedComicId(list[0].id);
+        }
+      }
+      if (!commentsRes.error && commentsRes.data) {
+        setDbComments(commentsRes.data as DbCommentRow[]);
+      }
+      if (!bannersRes.error && bannersRes.data) {
+        setDbBanners(bannersRes.data as DbBannerRow[]);
+      }
+      if (!messagesRes.error && messagesRes.data) {
+        setDbMessages(messagesRes.data as DbMessageRow[]);
+      }
+      if (!profilesRes.error && profilesRes.data) {
+        setDbProfiles(profilesRes.data as DbProfileRow[]);
+      }
+    } finally {
+      setLoadingData(false);
+    }
+  }, [selectedComicId, user?.isAdmin]);
+
+  useEffect(() => {
+    if (user?.isAdmin) {
+      loadAllAdminData();
+    }
+  }, [loadAllAdminData, user?.isAdmin]);
+
+  async function uploadToStorage(file: File, folder: string): Promise<string> {
+    const client = getSupabaseClient();
+    if (!client) throw new Error("Klien penyimpanan tidak tersedia.");
+
+    const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+    const safeName = `${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${ext}`;
+    const objectPath = `${folder}/${safeName}`;
+
+    const { error } = await client.storage
+      .from("comic-media")
+      .upload(objectPath, file, {
+        cacheControl: "3600",
+        upsert: true,
+        contentType: file.type || undefined,
+      });
+
+    if (error) {
+      throw new Error(`Gagal mengunggah gambar: ${error.message}`);
+    }
+
+    const { data } = client.storage
+      .from("comic-media")
+      .getPublicUrl(objectPath);
+    return data.publicUrl;
+  }
+
+  async function handleAdminLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginError(null);
+    setLoginBusy(true);
+    const res = await loginSupabase(loginEmail, loginPassword);
+    setLoginBusy(false);
+    if (res.error) {
+      setLoginError(res.error);
+    }
+  }
+
+  async function handleSaveComic(e: React.FormEvent) {
+    e.preventDefault();
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const cleanTitle = comicForm.title.trim();
+    const cleanSlug = slugify(comicForm.slug || cleanTitle);
+    if (!cleanTitle || !cleanSlug) {
+      showToast("Judul dan slug komik wajib diisi.", "error");
+      return;
+    }
+
+    setSavingComic(true);
+    try {
+      let finalCoverUrl = comicForm.coverUrl.trim();
+      if (coverFile) {
+        finalCoverUrl = await uploadToStorage(coverFile, `covers/${cleanSlug}`);
+      }
+      if (!finalCoverUrl) {
+        finalCoverUrl = "/comics/covers/bayangan-pedang-nirwana.svg";
+      }
+
+      const payload = {
+        slug: cleanSlug,
+        title: cleanTitle,
+        alt_title: comicForm.altTitle.trim() || cleanTitle,
+        synopsis: comicForm.synopsis.trim(),
+        author: comicForm.author.trim() || "Anonim",
+        artist: comicForm.artist.trim() || "Anonim",
+        category: comicForm.category,
+        type: comicForm.type,
+        status: comicForm.status,
+        genres: comicForm.genres.length > 0 ? comicForm.genres : ["Action"],
+        rating: Math.min(5, Math.max(1, Number(comicForm.rating) || 4.5)),
+        release_year: Number(comicForm.releaseYear) || 2026,
+        featured: comicForm.featured,
+        cover_url: finalCoverUrl,
+        updated_at: new Date().toISOString(),
+      };
+
+      if (comicForm.id) {
+        const { error } = await client
+          .from("comics")
+          .update(payload)
+          .eq("id", comicForm.id);
+        if (error) throw new Error(error.message);
+        showToast("Komik berhasil diperbarui!", "success");
+      } else {
+        const { data, error } = await client
+          .from("comics")
+          .insert(payload)
+          .select("id")
+          .single();
+        if (error) throw new Error(error.message);
+        if (data?.id) setSelectedComicId(data.id as string);
+        showToast("Komik baru berhasil diunggah & tayang!", "success");
+      }
+
+      setComicForm(EMPTY_COMIC_FORM);
+      setSlugTouched(false);
+      setCoverFile(null);
+      await Promise.all([loadAllAdminData(), refreshCatalog()]);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal menyimpan komik.",
+        "error"
+      );
+    } finally {
+      setSavingComic(false);
+    }
+  }
+
+  async function handleDeleteComic(comic: DbComicRow) {
+    if (
+      !window.confirm(
+        `Hapus komik "${comic.title}" beserta seluruh chapter-nya?`
+      )
+    ) {
+      return;
+    }
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const { error } = await client.from("comics").delete().eq("id", comic.id);
+    if (error) {
+      showToast(`Gagal menghapus komik: ${error.message}`, "error");
+      return;
+    }
+
+    showToast(`Komik "${comic.title}" dihapus`, "info");
+    if (selectedComicId === comic.id) setSelectedComicId("");
+    await Promise.all([loadAllAdminData(), refreshCatalog()]);
+  }
+
+  function startEditComic(comic: DbComicRow) {
+    setComicForm({
+      id: comic.id,
+      title: comic.title,
+      slug: comic.slug,
+      altTitle: comic.alt_title ?? "",
+      category: comic.category,
+      type: comic.type,
+      status: comic.status,
+      author: comic.author,
+      artist: comic.artist,
+      releaseYear: comic.release_year,
+      rating: Number(comic.rating) || 4.5,
+      featured: comic.featured,
+      genres: comic.genres ?? [],
+      synopsis: comic.synopsis ?? "",
+      coverUrl: comic.cover_url ?? "",
+    });
+    setSlugTouched(true);
+    setCoverFile(null);
+    setTab("comics");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function handleAddChapter(e: React.FormEvent) {
+    e.preventDefault();
+    const client = getSupabaseClient();
+    const targetComic = dbComics.find((c) => c.id === selectedComicId);
+    if (!client || !targetComic) {
+      showToast("Pilih komik terlebih dahulu.", "error");
+      return;
+    }
+
+    const num = Number(chapterNumber);
+    if (!Number.isFinite(num) || num <= 0) {
+      showToast("Nomor chapter harus angka lebih dari 0.", "error");
+      return;
+    }
+
+    const label =
+      chapterLabel.trim() || `Chapter ${String(num).padStart(2, "0")}`;
+    const chSlug = slugify(label) || `chapter-${num}`;
+
+    const manualUrls = pageUrlsText
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+
+    if (pageFiles.length === 0 && manualUrls.length === 0) {
+      showToast(
+        "Unggah minimal 1 gambar halaman atau masukkan URL halaman.",
+        "error"
+      );
+      return;
+    }
+
+    setSavingChapter(true);
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of pageFiles) {
+        const url = await uploadToStorage(
+          file,
+          `chapters/${targetComic.slug}/${chSlug}`
+        );
+        uploadedUrls.push(url);
+      }
+
+      const allPages = [...uploadedUrls, ...manualUrls];
+
+      const { data: chapterRow, error: chErr } = await client
+        .from("chapters")
+        .insert({
+          comic_id: targetComic.id,
+          slug: chSlug,
+          chapter_number: num,
+          chapter_label: label,
+          title: chapterTitle.trim(),
+          read_time: chapterReadTime.trim() || "5 menit",
+          published_at: chapterDate || new Date().toISOString().slice(0, 10),
+        })
+        .select("id")
+        .single();
+
+      if (chErr || !chapterRow) {
+        throw new Error(chErr?.message ?? "Gagal membuat chapter.");
+      }
+
+      const pageRows = allPages.map((imageUrl, idx) => ({
+        chapter_id: chapterRow.id as string,
+        page_number: idx + 1,
+        image_url: imageUrl,
+      }));
+
+      const { error: pagesErr } = await client
+        .from("chapter_pages")
+        .insert(pageRows);
+      if (pagesErr) {
+        throw new Error(pagesErr.message);
+      }
+
+      await client
+        .from("comics")
+        .update({ updated_at: new Date().toISOString() })
+        .eq("id", targetComic.id);
+
+      const nextNum = Math.floor(num) + 1;
+      setChapterNumber(String(nextNum));
+      setChapterLabel(`Chapter ${String(nextNum).padStart(2, "0")}`);
+      setChapterTitle("");
+      setPageFiles([]);
+      setPageUrlsText("");
+      showToast(
+        `${label} (${allPages.length} halaman) berhasil diunggah!`,
+        "success"
+      );
+      await Promise.all([loadAllAdminData(), refreshCatalog()]);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal mengunggah chapter.",
+        "error"
+      );
+    } finally {
+      setSavingChapter(false);
+    }
+  }
+
+  async function handleDeleteChapter(chapterId: string, label: string) {
+    if (!window.confirm(`Hapus ${label}?`)) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const { error } = await client
+      .from("chapters")
+      .delete()
+      .eq("id", chapterId);
+    if (error) {
+      showToast(`Gagal menghapus chapter: ${error.message}`, "error");
+      return;
+    }
+
+    showToast(`${label} dihapus`, "info");
+    await Promise.all([loadAllAdminData(), refreshCatalog()]);
+  }
+
+  async function handleDeleteComment(commentId: string) {
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const { error } = await client
+      .from("comments")
+      .delete()
+      .eq("id", commentId);
+    if (error) {
+      showToast(`Gagal menghapus komentar: ${error.message}`, "error");
+      return;
+    }
+
+    setDbComments((prev) => prev.filter((c) => c.id !== commentId));
+    showToast("Komentar berhasil dihapus", "info");
+  }
+
+  async function handleAddBanner(e: React.FormEvent) {
+    e.preventDefault();
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    if (!bannerAlt.trim()) {
+      showToast("Judul / keterangan banner wajib diisi.", "error");
+      return;
+    }
+
+    setSavingBanner(true);
+    try {
+      let url = bannerImageUrl.trim();
+      if (bannerFile) {
+        url = await uploadToStorage(bannerFile, "banners");
+      }
+      if (!url) {
+        throw new Error("Pilih gambar banner atau masukkan URL gambar.");
+      }
+
+      const { error } = await client.from("banners").insert({
+        image_url: url,
+        href: bannerHref.trim() || null,
+        alt: bannerAlt.trim(),
+        badge: bannerBadge.trim() || null,
+        sort_order: dbBanners.length,
+        is_active: true,
+      });
+
+      if (error) throw new Error(error.message);
+
+      setBannerAlt("");
+      setBannerHref("");
+      setBannerBadge("Sponsor");
+      setBannerImageUrl("");
+      setBannerFile(null);
+      showToast("Banner baru ditambahkan!", "success");
+      await Promise.all([loadAllAdminData(), refreshCatalog()]);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal menambah banner.",
+        "error"
+      );
+    } finally {
+      setSavingBanner(false);
+    }
+  }
+
+  async function handleToggleBanner(banner: DbBannerRow) {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { error } = await client
+      .from("banners")
+      .update({ is_active: !banner.is_active })
+      .eq("id", banner.id);
+    if (error) {
+      showToast("Gagal memperbarui status banner.", "error");
+      return;
+    }
+    await Promise.all([loadAllAdminData(), refreshCatalog()]);
+  }
+
+  async function handleDeleteBanner(bannerId: string) {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { error } = await client.from("banners").delete().eq("id", bannerId);
+    if (error) {
+      showToast("Gagal menghapus banner.", "error");
+      return;
+    }
+    showToast("Banner dihapus", "info");
+    await Promise.all([loadAllAdminData(), refreshCatalog()]);
+  }
+
+  async function handleUpdateMessageStatus(
+    msgId: string,
+    status: "unread" | "read" | "resolved"
+  ) {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { error } = await client
+      .from("contact_messages")
+      .update({ status })
+      .eq("id", msgId);
+    if (error) {
+      showToast("Gagal memperbarui status pesan.", "error");
+      return;
+    }
+    setDbMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, status } : m))
+    );
+  }
+
+  async function handleDeleteMessage(msgId: string) {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { error } = await client
+      .from("contact_messages")
+      .delete()
+      .eq("id", msgId);
+    if (error) {
+      showToast("Gagal menghapus pesan.", "error");
+      return;
+    }
+    setDbMessages((prev) => prev.filter((m) => m.id !== msgId));
+    showToast("Pesan dihapus", "info");
+  }
+
+  async function handleSetUserRole(
+    profile: DbProfileRow,
+    nextRole: "admin" | "user"
+  ) {
+    if (
+      !window.confirm(
+        `Ubah peran "${profile.display_name}" (${profile.email ?? "-"}) menjadi ${nextRole.toUpperCase()}?`
+      )
+    ) {
+      return;
+    }
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const { error } = await client.rpc("admin_set_user_role", {
+      target_user_id: profile.id,
+      new_role: nextRole,
+    });
+
+    if (error) {
+      showToast(error.message, "error");
+      return;
+    }
+
+    showToast(
+      `Peran ${profile.display_name} diubah menjadi ${nextRole}`,
+      "success"
+    );
+    await loadAllAdminData();
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      showToast("Kata sandi minimal 6 karakter.", "error");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast("Konfirmasi kata sandi tidak cocok.", "error");
+      return;
+    }
+
+    setSavingPassword(true);
+    const res = await changePassword(newPassword);
+    setSavingPassword(false);
+    if (res.error) {
+      showToast(res.error, "error");
+      return;
+    }
+    setNewPassword("");
+    setConfirmPassword("");
+  }
+
+  function movePageFile(index: number, direction: -1 | 1) {
+    setPageFiles((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  }
+
+  const totalDbChapters = useMemo(
+    () => dbComics.reduce((acc, c) => acc + (c.chapters?.length ?? 0), 0),
+    [dbComics]
+  );
+
+  const unreadMessagesCount = useMemo(
+    () => dbMessages.filter((m) => m.status === "unread").length,
+    [dbMessages]
+  );
+
+  const selectedComic = useMemo(
+    () => dbComics.find((c) => c.id === selectedComicId),
+    [dbComics, selectedComicId]
+  );
+
+  const filteredDbComics = useMemo(() => {
+    const q = comicSearch.trim().toLowerCase();
+    if (!q) return dbComics;
+    return dbComics.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q) ||
+        c.author.toLowerCase().includes(q)
+    );
+  }, [comicSearch, dbComics]);
+
+  const filteredComments = useMemo(() => {
+    const q = commentQuery.trim().toLowerCase();
+    if (!q) return dbComments;
+    return dbComments.filter(
+      (c) =>
+        c.author_name.toLowerCase().includes(q) ||
+        c.content.toLowerCase().includes(q) ||
+        c.comic_slug.toLowerCase().includes(q)
+    );
+  }, [commentQuery, dbComments]);
+
+  // 1. Loading State
+  if (authLoading) {
+    return (
+      <div className="page-content flex min-h-[65vh] items-center justify-center">
+        <div className="flex items-center gap-2.5 text-sm text-white/65">
+          <RefreshCw className="h-5 w-5 animate-spin text-accent" />
+          Memeriksa akses admin...
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Dedicated Admin Login Screen (when logged out)
+  if (!user) {
+    return (
+      <div className="page-content flex min-h-[70vh] items-center justify-center py-12">
+        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-surface p-7 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
+              <Shield className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="font-display text-xl font-bold text-white">
+                Masuk Dasbor Admin
+              </h1>
+              <p className="text-xs text-white/55">
+                Khusus pengelola DiKOMIK untuk upload komik & moderasi
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleAdminLogin} className="mt-6 space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-white/70">
+                Email Admin
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="admin@dikomik.id"
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-white/70">
+                Kata Sandi
+              </label>
+              <input
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            {loginError && (
+              <p className="rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
+                {loginError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-2.5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+            >
+              <Lock className="h-4 w-4" />
+              {loginBusy ? "Memproses..." : "Masuk sebagai Admin"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Access Denied Screen (logged in as non-admin user)
+  if (!user.isAdmin) {
+    return (
+      <div className="page-content flex min-h-[70vh] items-center justify-center py-12">
+        <div className="w-full max-w-md rounded-2xl border border-rose-500/25 bg-surface p-8 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
+            <ShieldAlert className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 font-display text-2xl font-bold text-white">
+            Akses Khusus Admin
+          </h1>
+          <p className="mt-2 text-sm text-white/65">
+            Akun <span className="font-semibold text-white">{user.email}</span>{" "}
+            tidak memiliki hak akses pengelola. Silakan masuk menggunakan akun
+            admin.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link
+              href="/home"
+              className="rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-background hover:opacity-90"
+            >
+              Kembali ke Beranda
+            </Link>
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10"
+            >
+              <LogOut className="h-4 w-4" />
+              Ganti Akun
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Full Admin Dashboard
+  const NAV_TABS: {
+    id: AdminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }[] = [
+    { id: "overview", label: "Ringkasan", icon: LayoutDashboard },
+    { id: "comics", label: "Upload & Komik", icon: BookOpen, badge: dbComics.length },
+    { id: "chapters", label: "Upload Chapter", icon: FilePlus2, badge: totalDbChapters },
+    { id: "comments", label: "Moderasi Komentar", icon: MessageSquare, badge: dbComments.length },
+    { id: "inbox", label: "Banner & Pesan", icon: Inbox, badge: unreadMessagesCount || undefined },
+    { id: "users", label: "Pengguna & Akun", icon: Users, badge: dbProfiles.length },
+  ];
+
+  return (
+    <div className="page-content pb-16 pt-8">
+      {/* Top Bar */}
+      <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 text-accent ring-1 ring-accent/30">
+            <Shield className="h-6 w-6" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
+                Dasbor Admin DiKOMIK
+              </h1>
+              <span className="rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold uppercase text-amber-300">
+                Admin
+              </span>
+            </div>
+            <p className="text-xs text-white/55">
+              Masuk sebagai {user.name} ({user.email})
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={loadAllAdminData}
+            disabled={loadingData}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-accent ${
+                loadingData ? "animate-spin" : ""
+              }`}
+            />
+            Muat Ulang Data
+          </button>
+          <Link
+            href="/home"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-background hover:opacity-90"
+          >
+            Lihat Situs Live
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Tab Navigation */}
+      <div className="mt-6 flex flex-wrap gap-2">
+        {NAV_TABS.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors ${
+                active
+                  ? "bg-accent text-background"
+                  : "border border-white/10 bg-surface text-white/75 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{item.label}</span>
+              {item.badge !== undefined && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+                    active
+                      ? "bg-background/20 text-background"
+                      : "bg-white/10 text-white/70"
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: OVERVIEW */}
+      {tab === "overview" && (
+        <div className="mt-8 space-y-8">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+            <div className="rounded-xl border border-white/10 bg-surface p-5">
+              <p className="text-xs text-white/55">Total Komik Tayang</p>
+              <p className="mt-1 font-display text-3xl font-bold text-accent">
+                {catalogComics.length}
+              </p>
+              <p className="mt-1 text-[11px] text-white/45">
+                {dbComics.length} hasil upload admin
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-surface p-5">
+              <p className="text-xs text-white/55">Chapter Upload</p>
+              <p className="mt-1 font-display text-3xl font-bold text-white">
+                {totalDbChapters}
+              </p>
+              <p className="mt-1 text-[11px] text-white/45">
+                Tersimpan di server
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-surface p-5">
+              <p className="text-xs text-white/55">Total Komentar</p>
+              <p className="mt-1 font-display text-3xl font-bold text-white">
+                {dbComments.length}
+              </p>
+              <p className="mt-1 text-[11px] text-white/45">Siap dimoderasi</p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-surface p-5">
+              <p className="text-xs text-white/55">Pesan Belum Dibaca</p>
+              <p className="mt-1 font-display text-3xl font-bold text-amber-300">
+                {unreadMessagesCount}
+              </p>
+              <p className="mt-1 text-[11px] text-white/45">
+                Dari {dbMessages.length} total pesan
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-surface p-5">
+              <p className="text-xs text-white/55">Pengguna Terdaftar</p>
+              <p className="mt-1 font-display text-3xl font-bold text-white">
+                {dbProfiles.length}
+              </p>
+              <p className="mt-1 text-[11px] text-white/45">
+                Termasuk akun admin
+              </p>
+            </div>
+          </div>
+
+          {/* Quick Actions */}
+          <div className="rounded-2xl border border-white/10 bg-surface p-6">
+            <h2 className="font-display text-lg font-bold text-white">
+              Aksi Cepat
+            </h2>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setComicForm(EMPTY_COMIC_FORM);
+                  setSlugTouched(false);
+                  setTab("comics");
+                }}
+                className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-background hover:opacity-90"
+              >
+                <Plus className="h-4 w-4" />
+                Upload Komik Baru
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("chapters")}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10"
+              >
+                <FilePlus2 className="h-4 w-4 text-accent" />
+                Tambah Chapter
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("comments")}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10"
+              >
+                <MessageSquare className="h-4 w-4 text-accent" />
+                Moderasi Komentar
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("inbox")}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10"
+              >
+                <Inbox className="h-4 w-4 text-accent" />
+                Kelola Banner & Pesan
+              </button>
+            </div>
+          </div>
+
+          {/* Recent Comments & Messages */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg font-bold text-white">
+                  Komentar Terbaru
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTab("comments")}
+                  className="text-xs font-semibold text-accent hover:underline"
+                >
+                  Lihat semua →
+                </button>
+              </div>
+              <div className="mt-4 space-y-3">
+                {dbComments.slice(0, 4).map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-start justify-between gap-3 rounded-xl bg-white/[0.03] p-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-accent">
+                        {c.author_name}{" "}
+                        <span className="font-normal text-white/45">
+                          pada {c.comic_slug}
+                        </span>
+                      </p>
+                      <p className="mt-1 line-clamp-2 text-xs text-white/80">
+                        {c.content}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteComment(c.id)}
+                      aria-label="Hapus komentar"
+                      className="shrink-0 rounded p-1.5 text-white/40 hover:bg-rose-500/15 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {dbComments.length === 0 && (
+                  <p className="text-xs text-white/50">Belum ada komentar.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg font-bold text-white">
+                  Request & Pesan Masuk
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTab("inbox")}
+                  className="text-xs font-semibold text-accent hover:underline"
+                >
+                  Buka Kotak Masuk →
+                </button>
+              </div>
+              <div className="mt-4 space-y-3">
+                {dbMessages.slice(0, 4).map((m) => (
+                  <div
+                    key={m.id}
+                    className="rounded-xl bg-white/[0.03] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-white">
+                        {m.name}{" "}
+                        <span className="font-normal text-white/45">
+                          ({m.topic})
+                        </span>
+                      </p>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          m.status === "unread"
+                            ? "bg-amber-400/20 text-amber-300"
+                            : m.status === "resolved"
+                            ? "bg-emerald-400/20 text-emerald-300"
+                            : "bg-white/10 text-white/60"
+                        }`}
+                      >
+                        {m.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs text-white/70">
+                      {m.message}
+                    </p>
+                  </div>
+                ))}
+                {dbMessages.length === 0 && (
+                  <p className="text-xs text-white/50">
+                    Belum ada pesan masuk dari halaman Kontak.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: UPLOAD & MANAGE COMICS */}
+      {tab === "comics" && (
+        <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+          {/* Form */}
+          <form
+            onSubmit={handleSaveComic}
+            className="space-y-4 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-5"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-white">
+                {comicForm.id ? "Edit Komik" : "Upload Komik Baru"}
+              </h2>
+              {comicForm.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComicForm(EMPTY_COMIC_FORM);
+                    setSlugTouched(false);
+                    setCoverFile(null);
+                  }}
+                  className="text-xs font-semibold text-accent hover:underline"
+                >
+                  Batal Edit
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-white/70">
+                Judul Komik *
+              </label>
+              <input
+                type="text"
+                required
+                value={comicForm.title}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setComicForm((prev) => ({
+                    ...prev,
+                    title: val,
+                    slug: slugTouched ? prev.slug : slugify(val),
+                  }));
+                }}
+                placeholder="Contoh: Pendekar Pedang Langit"
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Slug URL *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={comicForm.slug}
+                  onChange={(e) => {
+                    setSlugTouched(true);
+                    setComicForm((prev) => ({
+                      ...prev,
+                      slug: slugify(e.target.value),
+                    }));
+                  }}
+                  placeholder="pendekar-pedang-langit"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Judul Alternatif
+                </label>
+                <input
+                  type="text"
+                  value={comicForm.altTitle}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      altTitle: e.target.value,
+                    }))
+                  }
+                  placeholder="Sky Sword Warrior"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Kategori
+                </label>
+                <select
+                  value={comicForm.category}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      category: e.target.value as ComicCategory,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-background px-2.5 py-2 text-xs text-white focus:border-accent focus:outline-none"
+                >
+                  {ALL_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Tipe
+                </label>
+                <select
+                  value={comicForm.type}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      type: e.target.value as ComicType,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-background px-2.5 py-2 text-xs text-white focus:border-accent focus:outline-none"
+                >
+                  {ALL_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Status
+                </label>
+                <select
+                  value={comicForm.status}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      status: e.target.value as ComicStatus,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-background px-2.5 py-2 text-xs text-white focus:border-accent focus:outline-none"
+                >
+                  {ALL_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Author
+                </label>
+                <input
+                  type="text"
+                  value={comicForm.author}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      author: e.target.value,
+                    }))
+                  }
+                  placeholder="Nama penulis"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Artist
+                </label>
+                <input
+                  type="text"
+                  value={comicForm.artist}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      artist: e.target.value,
+                    }))
+                  }
+                  placeholder="Nama ilustrator"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 items-end gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Tahun Rilis
+                </label>
+                <input
+                  type="number"
+                  min={1980}
+                  max={2035}
+                  value={comicForm.releaseYear}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      releaseYear: Number(e.target.value) || 2026,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Rating (1–5)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={1}
+                  max={5}
+                  value={comicForm.rating}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      rating: Number(e.target.value) || 4.5,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white">
+                <input
+                  type="checkbox"
+                  checked={comicForm.featured}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      featured: e.target.checked,
+                    }))
+                  }
+                  className="accent-accent"
+                />
+                Pilihan Editor
+              </label>
+            </div>
+
+            {/* Genres */}
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-white/70">
+                Genre
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_GENRES.map((g) => {
+                  const active = comicForm.genres.includes(g);
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() =>
+                        setComicForm((prev) => ({
+                          ...prev,
+                          genres: active
+                            ? prev.genres.filter((item) => item !== g)
+                            : [...prev.genres, g],
+                        }))
+                      }
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "bg-accent text-background"
+                          : "bg-white/5 text-white/70 hover:bg-white/15"
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Cover Upload or URL */}
+            <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+              <label className="block text-xs font-semibold text-white">
+                Cover Komik (Upload File atau URL)
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setCoverFile(e.target.files?.[0] ?? null)}
+                className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
+              />
+              {coverFile && (
+                <p className="text-[11px] text-accent">
+                  File terpilih: {coverFile.name}
+                </p>
+              )}
+              <input
+                type="text"
+                value={comicForm.coverUrl}
+                onChange={(e) =>
+                  setComicForm((prev) => ({
+                    ...prev,
+                    coverUrl: e.target.value,
+                  }))
+                }
+                placeholder="Atau tempel URL cover https://..."
+                className="w-full rounded-lg border border-white/10 bg-background px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-white/70">
+                Sinopsis
+              </label>
+              <textarea
+                rows={3}
+                value={comicForm.synopsis}
+                onChange={(e) =>
+                  setComicForm((prev) => ({
+                    ...prev,
+                    synopsis: e.target.value,
+                  }))
+                }
+                placeholder="Tulis ringkasan cerita komik..."
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingComic}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-2.5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+            >
+              <Upload className="h-4 w-4" />
+              {savingComic
+                ? "Menyimpan..."
+                : comicForm.id
+                ? "Simpan Perubahan Komik"
+                : "Upload & Publikasikan Komik"}
+            </button>
+          </form>
+
+          {/* Uploaded Comics List */}
+          <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-7">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <h2 className="font-display text-lg font-bold text-white">
+                Daftar Komik Upload ({dbComics.length})
+              </h2>
+              <div className="relative sm:w-56">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                <input
+                  type="text"
+                  value={comicSearch}
+                  onChange={(e) => setComicSearch(e.target.value)}
+                  placeholder="Cari komik..."
+                  className="h-9 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-3 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              {filteredDbComics.map((comic) => (
+                <div
+                  key={comic.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3.5 sm:flex-row sm:items-center"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={comic.cover_url}
+                      alt={comic.title}
+                      className="h-16 w-12 shrink-0 rounded object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-white">
+                        {comic.title}
+                      </p>
+                      <p className="text-xs text-white/55">
+                        {comic.category} • {comic.type} • {comic.status} •{" "}
+                        {comic.chapters?.length ?? 0} chapter
+                      </p>
+                      <p className="truncate text-[11px] text-accent">
+                        /comic/{comic.slug}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedComicId(comic.id);
+                        setTab("chapters");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-accent/15 px-2.5 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" />
+                      Chapter
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startEditComic(comic)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/15"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit
+                    </button>
+                    <Link
+                      href={`/comic/${comic.slug}`}
+                      className="inline-flex items-center justify-center rounded-lg bg-white/5 p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+                      aria-label="Lihat komik"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteComic(comic)}
+                      className="inline-flex items-center justify-center rounded-lg bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      aria-label="Hapus komik"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {filteredDbComics.length === 0 && (
+                <div className="rounded-xl border border-dashed border-white/15 py-12 text-center text-xs text-white/55">
+                  Belum ada komik yang diunggah lewat dasbor admin. Gunakan
+                  formulir di sebelah kiri untuk mengunggah komik pertama!
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: UPLOAD & MANAGE CHAPTERS */}
+      {tab === "chapters" && (
+        <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <form
+            onSubmit={handleAddChapter}
+            className="space-y-4 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-6"
+          >
+            <h2 className="font-display text-lg font-bold text-white">
+              Upload Chapter Baru
+            </h2>
+
+            {dbComics.length === 0 ? (
+              <div className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-4 text-xs text-amber-100">
+                Upload minimal 1 komik di tab{" "}
+                <button
+                  type="button"
+                  onClick={() => setTab("comics")}
+                  className="font-bold text-amber-300 underline"
+                >
+                  Upload & Komik
+                </button>{" "}
+                terlebih dahulu sebelum menambah chapter.
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-white/70">
+                    Pilih Komik *
+                  </label>
+                  <select
+                    value={selectedComicId}
+                    onChange={(e) => setSelectedComicId(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-background px-3 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
+                  >
+                    {dbComics.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.chapters?.length ?? 0} chapter)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-white/70">
+                      Nomor Chapter *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      required
+                      value={chapterNumber}
+                      onChange={(e) => {
+                        setChapterNumber(e.target.value);
+                        if (e.target.value) {
+                          setChapterLabel(
+                            `Chapter ${String(e.target.value).padStart(2, "0")}`
+                          );
+                        }
+                      }}
+                      className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-white/70">
+                      Label Chapter *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={chapterLabel}
+                      onChange={(e) => setChapterLabel(e.target.value)}
+                      placeholder="Chapter 01"
+                      className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-1">
+                    <label className="mb-1 block text-xs font-medium text-white/70">
+                      Judul Chapter
+                    </label>
+                    <input
+                      type="text"
+                      value={chapterTitle}
+                      onChange={(e) => setChapterTitle(e.target.value)}
+                      placeholder="Awal Mula"
+                      className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-white/70">
+                      Waktu Baca
+                    </label>
+                    <input
+                      type="text"
+                      value={chapterReadTime}
+                      onChange={(e) => setChapterReadTime(e.target.value)}
+                      placeholder="5 menit"
+                      className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-white/70">
+                      Tanggal Rilis
+                    </label>
+                    <input
+                      type="date"
+                      value={chapterDate}
+                      onChange={(e) => setChapterDate(e.target.value)}
+                      className="w-full rounded-lg border border-white/10 bg-background px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Multi-file uploader */}
+                <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <label className="block text-xs font-semibold text-white">
+                    Upload Gambar Halaman (bisa pilih banyak file sekaligus)
+                  </label>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []).sort(
+                        (a, b) =>
+                          a.name.localeCompare(b.name, undefined, {
+                            numeric: true,
+                          })
+                      );
+                      setPageFiles((prev) => [...prev, ...files]);
+                    }}
+                    className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
+                  />
+
+                  {pageFiles.length > 0 && (
+                    <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                      {pageFiles.map((file, idx) => (
+                        <div
+                          key={`${file.name}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-black/30 px-3 py-1.5 text-xs"
+                        >
+                          <span className="truncate text-white/85">
+                            {idx + 1}. {file.name}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => movePageFile(idx, -1)}
+                              disabled={idx === 0}
+                              className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
+                              aria-label="Geser naik"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => movePageFile(idx, 1)}
+                              disabled={idx === pageFiles.length - 1}
+                              className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
+                              aria-label="Geser turun"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPageFiles((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="rounded p-1 text-rose-300 hover:bg-rose-500/15"
+                              aria-label="Hapus file"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="mb-1 block text-[11px] text-white/55">
+                      Atau tempel URL gambar halaman (satu URL per baris):
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={pageUrlsText}
+                      onChange={(e) => setPageUrlsText(e.target.value)}
+                      placeholder={"https://.../hal-1.jpg\nhttps://.../hal-2.jpg"}
+                      className="w-full rounded-lg border border-white/10 bg-background px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingChapter}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-2.5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                >
+                  <Upload className="h-4 w-4" />
+                  {savingChapter
+                    ? "Mengunggah Halaman & Menyimpan..."
+                    : "Publikasikan Chapter"}
+                </button>
+              </>
+            )}
+          </form>
+
+          {/* Existing chapters of selected comic */}
+          <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-6">
+            <h2 className="font-display text-lg font-bold text-white">
+              Daftar Chapter{" "}
+              {selectedComic ? `— ${selectedComic.title}` : ""}
+            </h2>
+
+            <div className="mt-4 space-y-2.5">
+              {selectedComic &&
+              selectedComic.chapters &&
+              selectedComic.chapters.length > 0 ? (
+                [...selectedComic.chapters]
+                  .sort((a, b) => b.chapter_number - a.chapter_number)
+                  .map((ch) => (
+                    <div
+                      key={ch.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-white">
+                          {ch.chapter_label}{" "}
+                          {ch.title && (
+                            <span className="font-normal text-white/55">
+                              — {ch.title}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-white/50">
+                          {ch.chapter_pages?.length ?? 0} halaman •{" "}
+                          {ch.read_time} • {ch.published_at}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/read/${selectedComic.slug}/${ch.slug}`}
+                          className="rounded-lg bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25"
+                        >
+                          Baca
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteChapter(ch.id, ch.chapter_label)
+                          }
+                          aria-label="Hapus chapter"
+                          className="rounded-lg bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+              ) : (
+                <p className="py-10 text-center text-xs text-white/50">
+                  Belum ada chapter pada komik ini.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: COMMENTS MODERATION */}
+      {tab === "comments" && (
+        <div className="mt-8 rounded-2xl border border-white/10 bg-surface p-6">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="font-display text-lg font-bold text-white">
+                Moderasi Komentar Pembaca ({dbComments.length})
+              </h2>
+              <p className="text-xs text-white/55">
+                Hapus komentar spam atau tidak pantas secara instan dari seluruh
+                halaman komik.
+              </p>
+            </div>
+            <div className="relative sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+              <input
+                type="text"
+                value={commentQuery}
+                onChange={(e) => setCommentQuery(e.target.value)}
+                placeholder="Cari penulis, komik, atau isi..."
+                className="h-9 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-3 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-3">
+            {filteredComments.map((c) => (
+              <div
+                key={c.id}
+                className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-start"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-semibold text-accent">
+                      {c.author_name}
+                    </span>
+                    <span className="text-white/35">•</span>
+                    <Link
+                      href={`/comic/${c.comic_slug}`}
+                      className="text-white/70 underline hover:text-accent"
+                    >
+                      /comic/{c.comic_slug}
+                    </Link>
+                    <span className="text-white/35">•</span>
+                    <span className="text-white/45">
+                      {new Date(c.created_at).toLocaleString("id-ID", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm text-white/85">{c.content}</p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleDeleteComment(c.id)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus
+                </button>
+              </div>
+            ))}
+
+            {filteredComments.length === 0 && (
+              <p className="py-12 text-center text-sm text-white/50">
+                Tidak ada komentar yang ditemukan.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: BANNERS & CONTACT INBOX */}
+      {tab === "inbox" && (
+        <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+          {/* Banners Manager */}
+          <div className="space-y-5 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-5">
+            <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white">
+              <ImageIcon className="h-5 w-5 text-accent" />
+              Kelola Banner Beranda
+            </h2>
+
+            <form onSubmit={handleAddBanner} className="space-y-3">
+              <input
+                type="text"
+                required
+                value={bannerAlt}
+                onChange={(e) => setBannerAlt(e.target.value)}
+                placeholder="Keterangan banner (mis. Promo Partner)"
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white focus:border-accent focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={bannerHref}
+                  onChange={(e) => setBannerHref(e.target.value)}
+                  placeholder="Link tujuan (/about / https://...)"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white focus:border-accent focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={bannerBadge}
+                  onChange={(e) => setBannerBadge(e.target.value)}
+                  placeholder="Label badge (Sponsor)"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white focus:border-accent focus:outline-none"
+                />
+              </div>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setBannerFile(e.target.files?.[0] ?? null)}
+                className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
+              />
+              <input
+                type="text"
+                value={bannerImageUrl}
+                onChange={(e) => setBannerImageUrl(e.target.value)}
+                placeholder="Atau URL gambar banner..."
+                className="w-full rounded-lg border border-white/10 bg-background px-3 py-2 text-xs text-white focus:border-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={savingBanner}
+                className="w-full rounded-lg bg-accent py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50"
+              >
+                {savingBanner ? "Mengunggah..." : "Tambah Banner"}
+              </button>
+            </form>
+
+            <div className="space-y-2.5 border-t border-white/10 pt-4">
+              {dbBanners.map((b) => (
+                <div
+                  key={b.id}
+                  className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] p-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={b.image_url}
+                      alt={b.alt}
+                      className="h-10 w-16 shrink-0 rounded object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-white">
+                        {b.alt}
+                      </p>
+                      <p className="text-[11px] text-white/45">
+                        {b.is_active ? "Aktif" : "Nonaktif"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBanner(b)}
+                      className="rounded-md bg-white/10 px-2 py-1 text-[11px] text-white hover:bg-white/15"
+                    >
+                      {b.is_active ? "Matikan" : "Aktifkan"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBanner(b.id)}
+                      aria-label="Hapus banner"
+                      className="rounded-md bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {dbBanners.length === 0 && (
+                <p className="text-xs text-white/45">
+                  Saat ini beranda memakai 2 banner bawaan. Tambahkan banner di
+                  atas untuk menggantinya secara dinamis.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Contact Messages */}
+          <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-7">
+            <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white">
+              <Inbox className="h-5 w-5 text-accent" />
+              Kotak Masuk & Request Komik ({dbMessages.length})
+            </h2>
+
+            <div className="mt-4 space-y-3">
+              {dbMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className="rounded-xl border border-white/10 bg-white/[0.03] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-white">
+                        {msg.name}{" "}
+                        <span className="text-xs font-normal text-white/50">
+                          &lt;{msg.email}&gt;
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-accent">
+                        Topik: {msg.topic} •{" "}
+                        {new Date(msg.created_at).toLocaleString("id-ID", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={msg.status}
+                        onChange={(e) =>
+                          handleUpdateMessageStatus(
+                            msg.id,
+                            e.target.value as "unread" | "read" | "resolved"
+                          )
+                        }
+                        className="rounded-md border border-white/10 bg-background px-2 py-1 text-xs text-white focus:border-accent focus:outline-none"
+                      >
+                        <option value="unread">Belum Dibaca</option>
+                        <option value="read">Dibaca</option>
+                        <option value="resolved">Selesai</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMessage(msg.id)}
+                        aria-label="Hapus pesan"
+                        className="rounded-md bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 whitespace-pre-wrap text-sm text-white/80">
+                    {msg.message}
+                  </p>
+                </div>
+              ))}
+
+              {dbMessages.length === 0 && (
+                <p className="py-12 text-center text-sm text-white/50">
+                  Belum ada pesan atau request komik yang masuk.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: USERS & ADMIN SECURITY */}
+      {tab === "users" && (
+        <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-7">
+            <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white">
+              <Users className="h-5 w-5 text-accent" />
+              Daftar Pengguna ({dbProfiles.length})
+            </h2>
+            <p className="mt-1 text-xs text-white/55">
+              Kamu dapat mempromosikan akun email pribadimu menjadi admin agar
+              bisa mengelola DiKOMIK kapan saja.
+            </p>
+
+            <div className="mt-4 space-y-2.5">
+              {dbProfiles.map((p) => {
+                const isSelf = p.id === user.id;
+                return (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {p.display_name}
+                        </p>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            p.role === "admin"
+                              ? "bg-amber-400/20 text-amber-300"
+                              : "bg-white/10 text-white/60"
+                          }`}
+                        >
+                          {p.role}
+                        </span>
+                        {isSelf && (
+                          <span className="text-[11px] text-accent">
+                            (Kamu)
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-xs text-white/50">
+                        {p.email ?? "-"}
+                      </p>
+                    </div>
+
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSetUserRole(
+                            p,
+                            p.role === "admin" ? "user" : "admin"
+                          )
+                        }
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          p.role === "admin"
+                            ? "border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                            : "bg-accent/15 text-accent hover:bg-accent/25"
+                        }`}
+                      >
+                        {p.role === "admin"
+                          ? "Cabut Admin"
+                          : "Jadikan Admin"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Change Admin Password */}
+          <form
+            onSubmit={handleChangePassword}
+            className="h-fit space-y-4 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-5"
+          >
+            <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white">
+              <KeyRound className="h-5 w-5 text-accent" />
+              Ganti Kata Sandi Admin
+            </h2>
+            <p className="text-xs text-white/55">
+              Demi keamanan, disarankan segera mengganti kata sandi bawaan akun
+              admin setelah pertama kali masuk.
+            </p>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-white/70">
+                Kata Sandi Baru
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Minimal 6 karakter"
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-white/70">
+                Ulangi Kata Sandi Baru
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Ketik ulang kata sandi baru"
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingPassword}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-2.5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {savingPassword ? "Menyimpan..." : "Simpan Kata Sandi Baru"}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

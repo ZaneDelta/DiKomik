@@ -1,22 +1,19 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import ComicDetailClient from "@/components/ComicDetailClient";
-import {
-  getAllComics,
-  getComicBySlug,
-  getRelatedComics,
-} from "@/lib/comics";
+import { getRelatedComics } from "@/lib/comics";
+import { fetchCatalogComics, fetchComicBySlug } from "@/lib/comics-db";
+
+export const dynamic = "force-dynamic";
 
 interface ComicPageProps {
   params: { slug: string };
 }
 
-export function generateStaticParams() {
-  return getAllComics().map((comic) => ({ slug: comic.slug }));
-}
-
-export function generateMetadata({ params }: ComicPageProps): Metadata {
-  const comic = getComicBySlug(params.slug);
+export async function generateMetadata({
+  params,
+}: ComicPageProps): Promise<Metadata> {
+  const comic = await fetchComicBySlug(params.slug);
   if (!comic) {
     return { title: "Komik Tidak Ditemukan" };
   }
@@ -32,13 +29,17 @@ export function generateMetadata({ params }: ComicPageProps): Metadata {
   };
 }
 
-export default function ComicDetailPage({ params }: ComicPageProps) {
-  const comic = getComicBySlug(params.slug);
+export default async function ComicDetailPage({ params }: ComicPageProps) {
+  const [comic, allComics] = await Promise.all([
+    fetchComicBySlug(params.slug),
+    fetchCatalogComics(),
+  ]);
+
   if (!comic) {
     notFound();
   }
 
-  const related = getRelatedComics(comic, 6);
+  const related = getRelatedComics(comic, 6, allComics);
 
   return <ComicDetailClient comic={comic} related={related} />;
 }

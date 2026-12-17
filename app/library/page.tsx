@@ -18,6 +18,7 @@ import { getComicBySlug } from "@/lib/comics";
 export default function LibraryPage() {
   const {
     hydrated,
+    catalogComics,
     bookmarks,
     history,
     removeHistoryItem,
@@ -33,19 +34,19 @@ export default function LibraryPage() {
   const bookmarkedComics = useMemo(() => {
     if (!hydrated) return [];
     return bookmarks
-      .map((slug) => getComicBySlug(slug))
+      .map((slug) => getComicBySlug(slug, catalogComics))
       .filter((c): c is NonNullable<typeof c> => Boolean(c));
-  }, [bookmarks, hydrated]);
+  }, [bookmarks, catalogComics, hydrated]);
 
   const historyEntries = useMemo(() => {
     if (!hydrated) return [];
     return history
       .map((item) => {
-        const comic = getComicBySlug(item.comicSlug);
+        const comic = getComicBySlug(item.comicSlug, catalogComics);
         return comic ? { ...item, comic } : null;
       })
       .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
-  }, [history, hydrated]);
+  }, [catalogComics, history, hydrated]);
 
   function handleExport() {
     const json = exportLibraryData();

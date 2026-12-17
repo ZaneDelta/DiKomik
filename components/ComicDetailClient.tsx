@@ -439,7 +439,7 @@ export default function ComicDetailClient({
                         year: "numeric",
                       })}
                     </span>
-                    {user && comment.userId === user.id && (
+                    {user && (comment.userId === user.id || user.isAdmin) && (
                       <button
                         type="button"
                         onClick={() => deleteComment(comic.slug, comment.id)}

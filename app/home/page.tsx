@@ -10,8 +10,6 @@ import {
   ALL_CATEGORIES,
   filterComics,
   formatViews,
-  getAllComics,
-  getBanners,
   getComicBySlug,
   getFeaturedComics,
   type SortOption,
@@ -21,7 +19,7 @@ import type { ComicCategory } from "@/lib/data";
 const COMICS_PER_PAGE = 12;
 
 export default function HomePage() {
-  const { hydrated, history } = useApp();
+  const { hydrated, history, catalogComics, catalogBanners } = useApp();
 
   const [activeCategory, setActiveCategory] =
     useState<ComicCategory>("Project");
@@ -29,9 +27,12 @@ export default function HomePage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [featuredIndex, setFeaturedIndex] = useState(0);
 
-  const allComics = useMemo(() => getAllComics(), []);
-  const banners = useMemo(() => getBanners(), []);
-  const featuredList = useMemo(() => getFeaturedComics(), []);
+  const allComics = catalogComics;
+  const banners = catalogBanners;
+  const featuredList = useMemo(
+    () => getFeaturedComics(allComics),
+    [allComics]
+  );
   const activeFeatured = featuredList[featuredIndex] ?? featuredList[0];
 
   const categoryCounts = useMemo(() => {
@@ -46,11 +47,14 @@ export default function HomePage() {
 
   const filteredComics = useMemo(
     () =>
-      filterComics({
-        category: activeCategory,
-        sort: sortBy,
-      }),
-    [activeCategory, sortBy]
+      filterComics(
+        {
+          category: activeCategory,
+          sort: sortBy,
+        },
+        allComics
+      ),
+    [activeCategory, allComics, sortBy]
   );
 
   const totalPages = Math.max(
@@ -67,12 +71,12 @@ export default function HomePage() {
     if (!hydrated) return [];
     return history
       .map((item) => {
-        const comic = getComicBySlug(item.comicSlug);
+        const comic = getComicBySlug(item.comicSlug, allComics);
         return comic ? { ...item, comic } : null;
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
       .slice(0, 6);
-  }, [history, hydrated]);
+  }, [allComics, history, hydrated]);
 
   return (
     <div className="page-content pb-8 pt-6 sm:pt-8">

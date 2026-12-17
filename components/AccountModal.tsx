@@ -10,6 +10,7 @@ import {
   LogOut,
   MailCheck,
   RefreshCw,
+  Shield,
   User as UserIcon,
   X,
 } from "lucide-react";
@@ -166,7 +167,17 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
                 {user.avatarInitial}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold text-white">{user.name}</p>
+                <div className="flex items-center gap-2">
+                  <p className="truncate font-semibold text-white">
+                    {user.name}
+                  </p>
+                  {user.isAdmin && (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                      <Shield className="h-2.5 w-2.5" />
+                      Admin
+                    </span>
+                  )}
+                </div>
                 <p className="truncate text-xs text-white/50">{user.email}</p>
                 <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
                   <Cloud className="h-3 w-3" />
@@ -224,25 +235,37 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
             </form>
 
             {/* Quick actions */}
-            <div className="flex gap-3 pt-1">
-              <Link
-                href="/library"
-                onClick={onClose}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90"
-              >
-                <Bookmark className="h-4 w-4" />
-                Buka Library
-              </Link>
-              <button
-                onClick={async () => {
-                  await logout();
-                  onClose();
-                }}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white/80 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
-              >
-                <LogOut className="h-4 w-4" />
-                Keluar
-              </button>
+            <div className="flex flex-col gap-2.5 pt-1">
+              {user.isAdmin && (
+                <Link
+                  href="/admin"
+                  onClick={onClose}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/15 px-4 py-2.5 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-400/25"
+                >
+                  <Shield className="h-4 w-4" />
+                  Buka Dasbor Admin
+                </Link>
+              )}
+              <div className="flex gap-3">
+                <Link
+                  href="/library"
+                  onClick={onClose}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90"
+                >
+                  <Bookmark className="h-4 w-4" />
+                  Buka Library
+                </Link>
+                <button
+                  onClick={async () => {
+                    await logout();
+                    onClose();
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white/80 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Keluar
+                </button>
+              </div>
             </div>
           </div>
         ) : verificationEmail ? (

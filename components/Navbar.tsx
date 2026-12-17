@@ -3,12 +3,11 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, Search, X } from "lucide-react";
+import { Menu, Search, Shield, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import logoBanner from "@/components/Assets/banner.jpg";
 import AccountModal from "@/components/AccountModal";
 import { useApp } from "@/components/Providers";
-import { getAllComics } from "@/lib/comics";
 
 const NAV_LINKS = [
   { label: "Home", href: "/home" },
@@ -19,7 +18,7 @@ const NAV_LINKS = [
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { bookmarks, user, hydrated } = useApp();
+  const { bookmarks, user, hydrated, catalogComics } = useApp();
 
   const [isAccountModalOpen, setAccountModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -27,12 +26,10 @@ export default function Navbar() {
   const [showDropdown, setShowDropdown] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  const allComics = useMemo(() => getAllComics(), []);
-
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    return allComics
+    return catalogComics
       .filter(
         (c) =>
           c.title.toLowerCase().includes(q) ||
@@ -40,7 +37,7 @@ export default function Navbar() {
           c.genres.some((g) => g.toLowerCase().includes(q))
       )
       .slice(0, 5);
-  }, [allComics, query]);
+  }, [catalogComics, query]);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -112,6 +109,19 @@ export default function Navbar() {
                 </Link>
               );
             })}
+            {user?.isAdmin && (
+              <Link
+                href="/admin"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                  pathname.startsWith("/admin")
+                    ? "border-accent bg-accent text-background"
+                    : "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5" />
+                Admin
+              </Link>
+            )}
           </div>
 
           {/* Right side: searchbar + account + mobile toggle */}
@@ -286,6 +296,19 @@ export default function Navbar() {
                   </Link>
                 );
               })}
+              {user?.isAdmin && (
+                <Link
+                  href="/admin"
+                  className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-comic text-base ${
+                    pathname.startsWith("/admin")
+                      ? "bg-accent text-background"
+                      : "bg-accent/10 text-accent"
+                  }`}
+                >
+                  <Shield className="h-4 w-4" />
+                  Dasbor Admin
+                </Link>
+              )}
             </div>
           </div>
         )}

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import ComicReader from "@/components/ComicReader";
-import { getAllComics, getChapterData } from "@/lib/comics";
+import { fetchChapterData } from "@/lib/comics-db";
+
+export const dynamic = "force-dynamic";
 
 interface ReadChapterPageProps {
   params: {
@@ -10,17 +12,10 @@ interface ReadChapterPageProps {
   };
 }
 
-export function generateStaticParams() {
-  return getAllComics().flatMap((comic) =>
-    comic.chapters.map((chapter) => ({
-      comicSlug: comic.slug,
-      chapterSlug: chapter.slug,
-    }))
-  );
-}
-
-export function generateMetadata({ params }: ReadChapterPageProps): Metadata {
-  const data = getChapterData(params.comicSlug, params.chapterSlug);
+export async function generateMetadata({
+  params,
+}: ReadChapterPageProps): Promise<Metadata> {
+  const data = await fetchChapterData(params.comicSlug, params.chapterSlug);
   if (!data) {
     return { title: "Chapter Tidak Ditemukan" };
   }
@@ -31,8 +26,10 @@ export function generateMetadata({ params }: ReadChapterPageProps): Metadata {
   };
 }
 
-export default function ReadChapterPage({ params }: ReadChapterPageProps) {
-  const data = getChapterData(params.comicSlug, params.chapterSlug);
+export default async function ReadChapterPage({
+  params,
+}: ReadChapterPageProps) {
+  const data = await fetchChapterData(params.comicSlug, params.chapterSlug);
   if (!data) {
     notFound();
   }

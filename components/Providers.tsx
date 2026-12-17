@@ -9,6 +9,8 @@ import React, {
 } from "react";
 import type { User } from "@supabase/supabase-js";
 import { CheckCircle2, Info, AlertCircle, X } from "lucide-react";
+import { dummyBanners, dummyComics, type Banner, type Comic } from "@/lib/data";
+import { fetchActiveBanners, fetchCatalogComics } from "@/lib/comics-db";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 export interface ReadingHistoryItem {
@@ -41,6 +43,8 @@ export interface UserProfile {
   name: string;
   email: string;
   avatarInitial: string;
+  role: "user" | "admin";
+  isAdmin: boolean;
 }
 
 interface ToastItem {
@@ -58,6 +62,9 @@ interface AppContextValue {
   hydrated: boolean;
   authLoading: boolean;
   syncing: boolean;
+  catalogComics: Comic[];
+  catalogBanners: Banner[];
+  refreshCatalog: () => Promise<void>;
   bookmarks: string[];
   isBookmarked: (slug: string) => boolean;
   toggleBookmark: (slug: string, title?: string) => void;
@@ -85,6 +92,7 @@ interface AppContextValue {
   ) => Promise<AuthResult>;
   logout: () => Promise<void>;
   updateProfileName: (name: string) => Promise<void>;
+  changePassword: (newPassword: string) => Promise<{ error?: string }>;
   exportLibraryData: () => string;
   importLibraryData: (rawJson: string) => boolean;
   showToast: (message: string, type?: ToastItem["type"]) => void;
@@ -172,11 +180,14 @@ function toUserProfile(authUser: User, overrideName?: string): UserProfile {
     (authUser.user_metadata?.name as string | undefined)?.trim() ||
     authUser.email?.split("@")[0] ||
     "Pembaca";
+  const isAdmin = authUser.app_metadata?.role === "admin";
   return {
     id: authUser.id,
     name,
     email: authUser.email ?? "",
     avatarInitial: name.slice(0, 1).toUpperCase(),
+    role: isAdmin ? "admin" : "user",
+    isAdmin,
   };
 }
 
@@ -184,6 +195,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
   const [syncing, setSyncing] = useState(false);
+  const [catalogComics, setCatalogComics] = useState<Comic[]>(dummyComics);
+  const [catalogBanners, setCatalogBanners] = useState<Banner[]>(dummyBanners);
 
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [history, setHistory] = useState<ReadingHistoryItem[]>([]);
@@ -206,6 +219,19 @@ export function Providers({ children }: { children: React.ReactNode }) {
       // Ignore quota errors in private mode
     }
   }, []);
+
+  const refreshCatalog = useCallback(async () => {
+    const [comics, banners] = await Promise.all([
+      fetchCatalogComics(),
+      fetchActiveBanners(),
+    ]);
+    setCatalogComics(comics);
+    setCatalogBanners(banners);
+  }, []);
+
+  useEffect(() => {
+    refreshCatalog();
+  }, [refreshCatalog]);
 
   const showToast = useCallback(
     (message: string, type: ToastItem["type"] = "success") => {
@@ -705,11 +731,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
     async (comicSlug: string, commentId: string) => {
       const client = getSupabaseClient();
       if (user && client) {
-        const { error } = await client
-          .from("comments")
-          .delete()
-          .eq("id", commentId)
-          .eq("user_id", user.id);
+        let query = client.from("comments").delete().eq("id", commentId);
+        if (!user.isAdmin) {
+          query = query.eq("user_id", user.id);
+        }
+        const { error } = await query;
 
         if (error) {
           showToast("Gagal menghapus komentar.", "error");
@@ -865,6 +891,27 @@ export function Providers({ children }: { children: React.ReactNode }) {
     [showToast, user]
   );
 
+  const changePassword = useCallback(
+    async (newPassword: string) => {
+      if (newPassword.length < 6) {
+        return { error: "Kata sandi minimal 6 karakter." };
+      }
+      const client = getSupabaseClient();
+      if (!client) {
+        return { error: "Layanan akun sedang tidak tersedia." };
+      }
+      const { error } = await client.auth.updateUser({
+        password: newPassword,
+      });
+      if (error) {
+        return { error: mapSupabaseAuthError(error.message) };
+      }
+      showToast("Kata sandi berhasil diperbarui", "success");
+      return {};
+    },
+    [showToast]
+  );
+
   const exportLibraryData = useCallback(() => {
     return JSON.stringify(
       {
@@ -922,6 +969,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
         hydrated,
         authLoading,
         syncing,
+        catalogComics,
+        catalogBanners,
+        refreshCatalog,
         bookmarks,
         isBookmarked,
         toggleBookmark,
@@ -945,6 +995,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         registerSupabase,
         logout,
         updateProfileName,
+        changePassword,
         exportLibraryData,
         importLibraryData,
         showToast,

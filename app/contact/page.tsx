@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CheckCircle2, Mail, MessageSquarePlus, Send } from "lucide-react";
 import { useApp } from "@/components/Providers";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function ContactPage() {
   const { showToast } = useApp();
@@ -10,14 +11,33 @@ export default function ContactPage() {
   const [email, setEmail] = useState("");
   const [topic, setTopic] = useState("request");
   const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || !email.trim() || !message.trim()) {
       showToast("Mohon lengkapi semua kolom wajib.", "error");
       return;
     }
+
+    setSubmitting(true);
+    const client = getSupabaseClient();
+    if (isSupabaseConfigured && client) {
+      const { error } = await client.from("contact_messages").insert({
+        name: name.trim(),
+        email: email.trim(),
+        topic,
+        message: message.trim(),
+      });
+      if (error) {
+        setSubmitting(false);
+        showToast("Gagal mengirim pesan. Coba lagi sebentar lagi.", "error");
+        return;
+      }
+    }
+    setSubmitting(false);
+
     setSent(true);
     showToast("Pesan berhasil dikirim! Terima kasih atas masukannya.", "success");
     setName("");
@@ -136,10 +156,11 @@ export default function ContactPage() {
 
               <button
                 type="submit"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-background hover:opacity-90"
+                disabled={submitting}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
-                Kirim Pesan
+                {submitting ? "Mengirim..." : "Kirim Pesan"}
               </button>
             </form>
           )}

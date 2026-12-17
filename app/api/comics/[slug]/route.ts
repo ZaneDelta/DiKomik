@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { getComicBySlug } from "@/lib/comics";
+import { fetchComicBySlug } from "@/lib/comics-db";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
   _request: Request,
   context: { params: { slug: string } }
 ) {
-  const comic = getComicBySlug(context.params.slug);
+  const comic = await fetchComicBySlug(context.params.slug);
   if (!comic) {
     return NextResponse.json(
       { error: "Komik tidak ditemukan" },

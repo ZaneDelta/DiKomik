@@ -36,18 +36,22 @@ export function getBanners(): Banner[] {
   return dummyBanners;
 }
 
-export function getFeaturedComics(): Comic[] {
-  const featured = dummyComics.filter((c) => c.featured);
-  return featured.length > 0 ? featured : dummyComics.slice(0, 3);
+export function getFeaturedComics(source: Comic[] = dummyComics): Comic[] {
+  const featured = source.filter((c) => c.featured);
+  return featured.length > 0 ? featured : source.slice(0, 3);
 }
 
-export function getComicBySlug(slug: string): Comic | undefined {
-  return dummyComics.find((comic) => comic.slug === slug || comic.id === slug);
+export function getComicBySlug(
+  slug: string,
+  source: Comic[] = dummyComics
+): Comic | undefined {
+  return source.find((comic) => comic.slug === slug || comic.id === slug);
 }
 
 export function getChapterData(
   comicSlug: string,
-  chapterSlug: string
+  chapterSlug: string,
+  source: Comic[] = dummyComics
 ): {
   comic: Comic;
   chapter: Chapter;
@@ -55,10 +59,9 @@ export function getChapterData(
   prevChapter: Chapter | null;
   nextChapter: Chapter | null;
 } | null {
-  const comic = getComicBySlug(comicSlug);
+  const comic = getComicBySlug(comicSlug, source);
   if (!comic) return null;
 
-  // Chapters are stored newest-first; sort ascending by number for prev/next navigation
   const ordered = [...comic.chapters].sort((a, b) => a.number - b.number);
   const idx = ordered.findIndex(
     (ch) => ch.slug === chapterSlug || ch.id === chapterSlug
@@ -74,8 +77,12 @@ export function getChapterData(
   };
 }
 
-export function getRelatedComics(comic: Comic, limit = 6): Comic[] {
-  return dummyComics
+export function getRelatedComics(
+  comic: Comic,
+  limit = 6,
+  source: Comic[] = dummyComics
+): Comic[] {
+  return source
     .filter((item) => item.slug !== comic.slug)
     .map((item) => {
       const sharedGenres = item.genres.filter((g) =>
@@ -89,7 +96,10 @@ export function getRelatedComics(comic: Comic, limit = 6): Comic[] {
     .map((entry) => entry.item);
 }
 
-export function filterComics(options: FilterOptions = {}): Comic[] {
+export function filterComics(
+  options: FilterOptions = {},
+  source: Comic[] = dummyComics
+): Comic[] {
   const {
     q = "",
     category = "All",
@@ -101,7 +111,7 @@ export function filterComics(options: FilterOptions = {}): Comic[] {
 
   const query = q.trim().toLowerCase();
 
-  const filtered = dummyComics.filter((comic) => {
+  const filtered = source.filter((comic) => {
     if (category !== "All" && comic.category !== category) return false;
     if (type !== "All" && comic.type !== type) return false;
     if (status !== "All" && comic.status !== status) return false;

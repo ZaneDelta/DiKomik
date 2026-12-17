@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import ComicCard from "@/components/ComicCard";
+import { useApp } from "@/components/Providers";
 import {
   ALL_CATEGORIES,
   ALL_GENRES,
@@ -19,6 +20,7 @@ const PER_PAGE = 12;
 export default function SearchClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { catalogComics } = useApp();
 
   const [query, setQuery] = useState(searchParams.get("q") ?? "");
   const [category, setCategory] = useState<ComicCategory | "All">(
@@ -82,15 +84,18 @@ export default function SearchClient() {
 
   const results = useMemo(
     () =>
-      filterComics({
-        q: query,
-        category,
-        type,
-        status,
-        genres: selectedGenres,
-        sort,
-      }),
-    [query, category, type, status, selectedGenres, sort]
+      filterComics(
+        {
+          q: query,
+          category,
+          type,
+          status,
+          genres: selectedGenres,
+          sort,
+        },
+        catalogComics
+      ),
+    [catalogComics, query, category, type, status, selectedGenres, sort]
   );
 
   const totalPages = Math.max(1, Math.ceil(results.length / PER_PAGE));

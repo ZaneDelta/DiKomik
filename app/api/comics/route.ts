@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { filterComics, type SortOption } from "@/lib/comics";
+import { fetchCatalogComics } from "@/lib/comics-db";
 import type { ComicCategory, ComicStatus, ComicType } from "@/lib/data";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -20,7 +23,11 @@ export async function GET(request: NextRequest) {
     Math.max(1, Number(searchParams.get("limit") ?? 12) || 12)
   );
 
-  const filtered = filterComics({ q, category, type, status, genres, sort });
+  const catalog = await fetchCatalogComics();
+  const filtered = filterComics(
+    { q, category, type, status, genres, sort },
+    catalog
+  );
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const items = filtered.slice((page - 1) * limit, page * limit);

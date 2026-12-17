@@ -233,3 +233,159 @@ create policy "Public read chapter_pages" on public.chapter_pages for select usi
 
 drop policy if exists "Public read banners" on public.banners;
 create policy "Public read banners" on public.banners for select using (is_active = true);
+
+-- ============================================================================
+-- 6. ADMIN ROLE, CONTACT INBOX, MODERATION & STORAGE (comic-media)
+-- ============================================================================
+alter table public.profiles
+  add column if not exists role text not null default 'user'
+  check (role in ('user', 'admin'));
+
+drop policy if exists "Users update own profile" on public.profiles;
+create policy "Users update own profile" on public.profiles
+  for update to authenticated
+  using ((select auth.uid()) = id)
+  with check (
+    (select auth.uid()) = id
+    and (
+      ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+      or role = 'user'
+    )
+  );
+
+drop policy if exists "Admins read all profiles" on public.profiles;
+create policy "Admins read all profiles" on public.profiles
+  for select to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+create table if not exists public.contact_messages (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(trim(name)) > 0),
+  email text not null check (char_length(trim(email)) > 0),
+  topic text not null default 'request',
+  message text not null check (char_length(trim(message)) > 0),
+  status text not null default 'unread' check (status in ('unread', 'read', 'resolved')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_contact_messages_created on public.contact_messages(created_at desc);
+alter table public.contact_messages enable row level security;
+
+drop policy if exists "Anyone can submit contact messages" on public.contact_messages;
+create policy "Anyone can submit contact messages" on public.contact_messages
+  for insert to anon, authenticated
+  with check (char_length(trim(name)) > 0 and char_length(trim(email)) > 0 and char_length(trim(message)) > 0);
+
+drop policy if exists "Admins manage contact messages" on public.contact_messages;
+create policy "Admins manage contact messages" on public.contact_messages
+  for all to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+  with check (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Admins manage comics" on public.comics;
+create policy "Admins manage comics" on public.comics
+  for all to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+  with check (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Admins manage chapters" on public.chapters;
+create policy "Admins manage chapters" on public.chapters
+  for all to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+  with check (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Admins manage chapter_pages" on public.chapter_pages;
+create policy "Admins manage chapter_pages" on public.chapter_pages
+  for all to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+  with check (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Admins manage banners" on public.banners;
+create policy "Admins manage banners" on public.banners
+  for all to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+  with check (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Admins delete any comments" on public.comments;
+create policy "Admins delete any comments" on public.comments
+  for delete to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+create or replace function public.admin_set_user_role(target_user_id uuid, new_role text)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+begin
+  if coalesce((auth.jwt() -> 'app_metadata' ->> 'role'), '') <> 'admin' then
+    raise exception 'Akses ditolak: hanya admin yang dapat mengubah peran pengguna.';
+  end if;
+
+  if new_role not in ('user', 'admin') then
+    raise exception 'Peran tidak valid.';
+  end if;
+
+  if target_user_id = auth.uid() and new_role <> 'admin' then
+    raise exception 'Tidak dapat mencabut akses admin dari akun sendiri.';
+  end if;
+
+  update auth.users
+  set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || jsonb_build_object('role', new_role)
+  where id = target_user_id;
+
+  update public.profiles
+  set role = new_role, updated_at = now()
+  where id = target_user_id;
+end;
+$$;
+
+revoke execute on function public.admin_set_user_role(uuid, text) from public, anon;
+grant execute on function public.admin_set_user_role(uuid, text) to authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'comic-media',
+  'comic-media',
+  true,
+  10485760,
+  array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']
+)
+on conflict (id) do update
+set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Public view comic-media" on storage.objects;
+create policy "Public view comic-media" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id = 'comic-media');
+
+drop policy if exists "Admins insert comic-media" on storage.objects;
+create policy "Admins insert comic-media" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'comic-media'
+    and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+  );
+
+drop policy if exists "Admins update comic-media" on storage.objects;
+create policy "Admins update comic-media" on storage.objects
+  for update to authenticated
+  using (
+    bucket_id = 'comic-media'
+    and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+  )
+  with check (
+    bucket_id = 'comic-media'
+    and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+  );
+
+drop policy if exists "Admins delete comic-media" on storage.objects;
+create policy "Admins delete comic-media" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'comic-media'
+    and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+  );
