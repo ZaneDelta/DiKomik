@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import type { User } from "@supabase/supabase-js";
@@ -72,6 +73,7 @@ interface AppContextValue {
   readChapters: Record<string, string[]>;
   getReadChapters: (comicSlug: string) => string[];
   recordReadingProgress: (item: Omit<ReadingHistoryItem, "updatedAt">) => void;
+  trackComicRead: (comicSlug: string) => void;
   removeHistoryItem: (comicSlug: string) => void;
   clearHistory: () => void;
   ratings: Record<string, number>;
@@ -105,6 +107,7 @@ const STORAGE_KEYS = {
   ratings: "dikomik_ratings",
   comments: "dikomik_comments",
   reader: "dikomik_reader_settings",
+  readerToken: "dikomik_reader_token",
 };
 
 const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -137,6 +140,26 @@ function safeParse<T>(raw: string | null, fallback: T): T {
     return JSON.parse(raw) as T;
   } catch {
     return fallback;
+  }
+}
+
+function getOrCreateReaderToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.readerToken);
+    if (existing && /^[A-Za-z0-9_-]{16,64}$/.test(existing)) {
+      return existing;
+    }
+    const generated =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random()
+            .toString(36)
+            .slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(STORAGE_KEYS.readerToken, generated);
+    return generated;
+  } catch {
+    return null;
   }
 }
 
@@ -211,6 +234,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
   const [user, setUser] = useState<UserProfile | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const trackedReadsRef = useRef<Set<string>>(new Set());
 
   const persist = useCallback((key: string, value: unknown) => {
     try {
@@ -551,6 +575,45 @@ export function Providers({ children }: { children: React.ReactNode }) {
       }
     },
     [persist, user]
+  );
+
+  const trackComicRead = useCallback(
+    (comicSlug: string) => {
+      if (!comicSlug) return;
+      const client = getSupabaseClient();
+      if (!isSupabaseConfigured || !client) return;
+
+      const dedupeKey = `${user?.id ?? "guest"}:${comicSlug}`;
+      if (trackedReadsRef.current.has(dedupeKey)) return;
+      trackedReadsRef.current.add(dedupeKey);
+
+      const guestToken = getOrCreateReaderToken();
+      if (!user && !guestToken) {
+        trackedReadsRef.current.delete(dedupeKey);
+        return;
+      }
+
+      client
+        .rpc("record_comic_read", {
+          p_comic_slug: comicSlug,
+          p_guest_token: guestToken,
+        })
+        .then(({ data, error }) => {
+          if (error) {
+            trackedReadsRef.current.delete(dedupeKey);
+            return;
+          }
+          const nextViews = Number(data);
+          if (Number.isFinite(nextViews) && nextViews >= 0) {
+            setCatalogComics((prev) =>
+              prev.map((c) =>
+                c.slug === comicSlug ? { ...c, views: nextViews } : c
+              )
+            );
+          }
+        });
+    },
+    [user]
   );
 
   const removeHistoryItem = useCallback(
@@ -981,6 +1044,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         readChapters,
         getReadChapters,
         recordReadingProgress,
+        trackComicRead,
         removeHistoryItem,
         clearHistory,
         ratings,

@@ -424,3 +424,143 @@ drop trigger if exists trg_recalculate_comic_rating on public.comic_ratings;
 create trigger trg_recalculate_comic_rating
   after insert or update or delete on public.comic_ratings
   for each row execute function public.recalculate_comic_rating();
+
+-- ============================================================================
+-- 8. REAL READER TRACKING (AUTOMATICALLY COUNTS WEB USERS READING A COMIC)
+-- ============================================================================
+create table if not exists public.comic_readers (
+  id bigint generated always as identity primary key,
+  comic_slug text not null references public.comics(slug) on update cascade on delete cascade,
+  reader_key text not null,
+  user_id uuid references auth.users(id) on delete set null,
+  first_read_at timestamptz not null default now(),
+  last_read_at timestamptz not null default now(),
+  unique (comic_slug, reader_key)
+);
+
+create index if not exists idx_comic_readers_user_id
+  on public.comic_readers(user_id)
+  where user_id is not null;
+
+alter table public.comic_readers enable row level security;
+
+drop policy if exists "Admins read comic_readers" on public.comic_readers;
+create policy "Admins read comic_readers" on public.comic_readers
+  for select to authenticated
+  using (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin');
+
+create or replace function public.recalculate_comic_views()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_slug text;
+  v_count bigint;
+begin
+  v_slug := coalesce(new.comic_slug, old.comic_slug);
+
+  select count(*)
+  into v_count
+  from public.comic_readers
+  where comic_slug = v_slug;
+
+  update public.comics
+  set views = coalesce(v_count, 0)
+  where slug = v_slug;
+
+  return coalesce(new, old);
+end;
+$$;
+
+revoke execute on function public.recalculate_comic_views() from public, anon, authenticated;
+
+drop trigger if exists trg_recalculate_comic_views on public.comic_readers;
+create trigger trg_recalculate_comic_views
+  after insert or delete on public.comic_readers
+  for each row execute function public.recalculate_comic_views();
+
+create or replace function public.record_comic_read(
+  p_comic_slug text,
+  p_guest_token text default null
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_slug text := nullif(trim(coalesce(p_comic_slug, '')), '');
+  v_uid uuid := auth.uid();
+  v_guest text := nullif(trim(coalesce(p_guest_token, '')), '');
+  v_reader_key text;
+  v_views bigint := 0;
+begin
+  if v_slug is null then
+    return 0;
+  end if;
+
+  if not exists (select 1 from public.comics where slug = v_slug) then
+    return 0;
+  end if;
+
+  if v_guest is not null and v_guest !~ '^[A-Za-z0-9_-]{16,64}$' then
+    v_guest := null;
+  end if;
+
+  if v_uid is not null then
+    v_reader_key := 'user:' || v_uid::text;
+
+    if v_guest is not null then
+      if exists (
+        select 1
+        from public.comic_readers
+        where comic_slug = v_slug and reader_key = v_reader_key
+      ) then
+        delete from public.comic_readers
+        where comic_slug = v_slug
+          and reader_key = 'guest:' || v_guest
+          and user_id is null;
+      else
+        begin
+          update public.comic_readers
+          set
+            reader_key = v_reader_key,
+            user_id = v_uid,
+            last_read_at = now()
+          where comic_slug = v_slug
+            and reader_key = 'guest:' || v_guest
+            and user_id is null;
+        exception
+          when unique_violation then
+            delete from public.comic_readers
+            where comic_slug = v_slug
+              and reader_key = 'guest:' || v_guest
+              and user_id is null;
+        end;
+      end if;
+    end if;
+
+    insert into public.comic_readers (comic_slug, reader_key, user_id)
+    values (v_slug, v_reader_key, v_uid)
+    on conflict (comic_slug, reader_key) do update
+    set last_read_at = now()
+    where public.comic_readers.last_read_at < now() - interval '5 minutes';
+  elsif v_guest is not null then
+    v_reader_key := 'guest:' || v_guest;
+
+    insert into public.comic_readers (comic_slug, reader_key, user_id)
+    values (v_slug, v_reader_key, null)
+    on conflict (comic_slug, reader_key) do update
+    set last_read_at = now()
+    where public.comic_readers.last_read_at < now() - interval '5 minutes';
+  end if;
+
+  select views into v_views from public.comics where slug = v_slug;
+  return coalesce(v_views, 0);
+end;
+$$;
+
+revoke execute on function public.record_comic_read(text, text) from public;
+grant execute on function public.record_comic_read(text, text) to anon, authenticated;

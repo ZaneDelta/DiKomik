@@ -7,7 +7,6 @@ import {
   ArrowUpDown,
   Bookmark,
   BookOpen,
-  Calendar,
   Edit3,
   Eye,
   MessageSquare,
@@ -70,6 +69,7 @@ export default function ComicDetailClient({
   const comicComments = hydrated ? getComments(comic.slug) : [];
   const liveComic = catalogComics.find((c) => c.slug === comic.slug);
   const displayRating = liveComic ? liveComic.rating : comic.rating;
+  const displayViews = liveComic ? liveComic.views : comic.views;
 
   const firstChapter = useMemo(() => {
     const sorted = [...comic.chapters].sort((a, b) => a.number - b.number);
@@ -197,15 +197,11 @@ export default function ComicDetailClient({
               </span>
               <span className="inline-flex items-center gap-1.5 text-white/70">
                 <Eye className="h-4 w-4 text-accent" />
-                {formatViews(comic.views)} dibaca
+                {formatViews(displayViews)} pembaca
               </span>
               <span className="inline-flex items-center gap-1.5 text-white/70">
                 <BookOpen className="h-4 w-4 text-accent" />
                 {comic.chapters.length} Chapter
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-white/70">
-                <Calendar className="h-4 w-4 text-accent" />
-                Rilis {comic.releaseYear}
               </span>
             </div>
 

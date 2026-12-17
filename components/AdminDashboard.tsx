@@ -126,8 +126,6 @@ const EMPTY_COMIC_FORM = {
   status: "Ongoing" as ComicStatus,
   author: "",
   artist: "",
-  releaseYear: 2026,
-  views: 0,
   featured: false,
   genres: ["Action"] as string[],
   synopsis: "",
@@ -337,8 +335,6 @@ export default function AdminDashboard() {
         status: found.status,
         author: found.author,
         artist: found.artist,
-        releaseYear: found.release_year,
-        views: Number(found.views) || 0,
         featured: found.featured,
         genres: found.genres ?? [],
         synopsis: found.synopsis ?? "",
@@ -500,8 +496,6 @@ export default function AdminDashboard() {
         type: comicForm.type,
         status: comicForm.status,
         genres: comicForm.genres.length > 0 ? comicForm.genres : ["Action"],
-        views: Math.max(0, Math.floor(Number(comicForm.views) || 0)),
-        release_year: Number(comicForm.releaseYear) || 2026,
         featured: comicForm.featured,
         cover_url: finalCoverUrl,
         updated_at: new Date().toISOString(),
@@ -517,7 +511,12 @@ export default function AdminDashboard() {
       } else {
         const { data, error } = await client
           .from("comics")
-          .insert({ ...basePayload, rating: 5.0 })
+          .insert({
+            ...basePayload,
+            rating: 5.0,
+            views: 0,
+            release_year: new Date().getFullYear(),
+          })
           .select("id")
           .single();
         if (error) throw new Error(error.message);
@@ -682,8 +681,6 @@ export default function AdminDashboard() {
       status: comic.status,
       author: comic.author,
       artist: comic.artist,
-      releaseYear: comic.release_year,
-      views: Number(comic.views) || 0,
       featured: comic.featured,
       genres: comic.genres ?? [],
       synopsis: comic.synopsis ?? "",
@@ -1955,43 +1952,8 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-white/70">
-                  Tahun Rilis
-                </label>
-                <input
-                  type="number"
-                  min={1980}
-                  max={2035}
-                  value={comicForm.releaseYear}
-                  onChange={(e) =>
-                    setComicForm((prev) => ({
-                      ...prev,
-                      releaseYear: Number(e.target.value) || 2026,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-white/70">
-                  Pembaca
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={comicForm.views}
-                  onChange={(e) =>
-                    setComicForm((prev) => ({
-                      ...prev,
-                      views: Math.max(0, Number(e.target.value) || 0),
-                    }))
-                  }
-                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
-                />
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white">
+            <div>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-white/10">
                 <input
                   type="checkbox"
                   checked={comicForm.featured}
@@ -2006,11 +1968,6 @@ export default function AdminDashboard() {
                 Pilihan Editor
               </label>
             </div>
-            <p className="text-[11px] text-white/45">
-              Rating komik dihitung otomatis dari penilaian pembaca (default{" "}
-              <span className="font-semibold text-amber-300">5.0 ★</span> jika
-              belum ada penilaian).
-            </p>
 
             {/* Genres */}
             <div>
@@ -2263,7 +2220,8 @@ export default function AdminDashboard() {
                       </p>
                       <p className="text-xs text-white/55">
                         {comic.category} • {comic.type} • {comic.status} •{" "}
-                        {comic.chapters?.length ?? 0} chapter
+                        {comic.chapters?.length ?? 0} chapter •{" "}
+                        {Number(comic.views) || 0} pembaca
                       </p>
                       <p className="truncate text-[11px] text-accent">
                         /comic/{comic.slug}

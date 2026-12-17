@@ -41,9 +41,11 @@ export default function ComicReader({
   const router = useRouter();
   const {
     hydrated,
+    authLoading,
     isBookmarked,
     toggleBookmark,
     recordReadingProgress,
+    trackComicRead,
     readerSettings,
     updateReaderSettings,
   } = useApp();
@@ -81,6 +83,15 @@ export default function ComicReader({
     totalPages,
     recordReadingProgress,
   ]);
+
+  // Count real web reader once the user actually opens & stays on a chapter
+  useEffect(() => {
+    if (!hydrated || authLoading) return;
+    const timer = window.setTimeout(() => {
+      trackComicRead(comic.slug);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, comic.slug, hydrated, trackComicRead]);
 
   // Reset to page 1 when switching chapters
   useEffect(() => {
