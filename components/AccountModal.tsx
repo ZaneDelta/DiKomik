@@ -6,7 +6,7 @@ import {
   AlertTriangle,
   Bookmark,
   Check,
-  Database,
+  Cloud,
   LogOut,
   MailCheck,
   RefreshCw,
@@ -75,7 +75,7 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
 
     if (!isSupabaseConfigured) {
       setError(
-        "Supabase belum terhubung. Tambahkan NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY di Vercel Environment Variables."
+        "Layanan akun sedang tidak tersedia saat ini. Silakan coba lagi nanti."
       );
       return;
     }
@@ -138,8 +138,8 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
               </h2>
               <p className="text-xs text-white/55">
                 {isSupabaseConfigured
-                  ? "Terhubung ke Database Supabase"
-                  : "Menunggu Konfigurasi Supabase"}
+                  ? "Simpan komik favorit & lanjut baca di mana saja"
+                  : "Layanan akun sedang dalam perawatan"}
               </p>
             </div>
           </div>
@@ -156,7 +156,7 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
         {authLoading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-sm text-white/60">
             <RefreshCw className="h-4 w-4 animate-spin text-accent" />
-            Memeriksa sesi database...
+            Memuat informasi akun...
           </div>
         ) : user ? (
           <div className="mt-5 space-y-5">
@@ -169,10 +169,10 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
                 <p className="truncate font-semibold text-white">{user.name}</p>
                 <p className="truncate text-xs text-white/50">{user.email}</p>
                 <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
-                  <Database className="h-3 w-3" />
+                  <Cloud className="h-3 w-3" />
                   {syncing
-                    ? "Menyinkronkan data..."
-                    : "Database Supabase Aktif"}
+                    ? "Menyimpan perubahan..."
+                    : "Akun Aktif & Tersinkronisasi"}
                 </span>
               </div>
             </div>
@@ -275,26 +275,19 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
           <div className="mt-5 space-y-4">
             {isSupabaseConfigured ? (
               <div className="rounded-xl border border-accent/25 bg-accent/10 p-3 text-xs leading-relaxed text-white/85">
-                Masuk atau buat akun untuk menyimpan bookmark, riwayat baca,
-                rating, dan komentar langsung ke database Supabase.
+                Masuk atau daftar akun supaya daftar favorit, riwayat baca,
+                rating, dan komentarmu tetap tersimpan meski ganti perangkat.
               </div>
             ) : (
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs leading-relaxed text-amber-100">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                 <div>
                   <p className="font-semibold text-amber-200">
-                    Env Supabase belum terpasang
+                    Layanan akun sementara tidak tersedia
                   </p>
                   <p className="mt-0.5 text-amber-100/80">
-                    Tambahkan{" "}
-                    <code className="rounded bg-black/30 px-1">
-                      NEXT_PUBLIC_SUPABASE_URL
-                    </code>{" "}
-                    dan{" "}
-                    <code className="rounded bg-black/30 px-1">
-                      NEXT_PUBLIC_SUPABASE_ANON_KEY
-                    </code>{" "}
-                    di Vercel Environment Variables lalu redeploy.
+                    Mohon maaf, fitur masuk dan pendaftaran sedang tidak dapat
+                    digunakan saat ini. Silakan coba lagi beberapa saat nanti.
                   </p>
                 </div>
               </div>
@@ -389,7 +382,7 @@ export default function AccountModal({ open, onClose }: AccountModalProps) {
                 className="w-full rounded-lg bg-accent py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting
-                  ? "Menghubungkan ke Supabase..."
+                  ? "Memproses..."
                   : tab === "login"
                   ? "Masuk ke Akun"
                   : "Buat Akun Baru"}

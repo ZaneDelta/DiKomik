@@ -420,7 +420,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             );
         op.then(({ error }) => {
           if (error) {
-            showToast("Gagal menyinkronkan bookmark ke database.", "error");
+            showToast("Gagal menyimpan bookmark. Coba lagi ya.", "error");
           }
         });
       }
@@ -564,7 +564,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           )
           .then(({ error }) => {
             if (error) {
-              showToast("Gagal menyimpan rating ke database.", "error");
+              showToast("Gagal menyimpan penilaian. Coba lagi ya.", "error");
             }
           });
       }
@@ -633,7 +633,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
         if (error || !data) {
           showToast(
-            "Gagal mengirim komentar ke database Supabase.",
+            "Gagal mengirim komentar. Coba lagi sebentar lagi.",
             "error"
           );
           return false;
@@ -716,8 +716,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const client = getSupabaseClient();
       if (!client) {
         return {
-          error:
-            "Environment variable Supabase belum dikonfigurasi di project ini.",
+          error: "Layanan akun sedang tidak tersedia saat ini.",
         };
       }
 
@@ -750,8 +749,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const client = getSupabaseClient();
       if (!client) {
         return {
-          error:
-            "Environment variable Supabase belum dikonfigurasi di project ini.",
+          error: "Layanan akun sedang tidak tersedia saat ini.",
         };
       }
 
@@ -793,7 +791,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         await syncUserDataFromSupabase(data.user);
       }
 
-      showToast("Akun berhasil dibuat & terhubung ke database!", "success");
+      showToast("Akun berhasil dibuat! Selamat membaca.", "success");
       return {};
     },
     [showToast, syncUserDataFromSupabase]
@@ -826,7 +824,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         ]);
 
         if (authErr || dbErr) {
-          showToast("Gagal memperbarui nama profil di database.", "error");
+          showToast("Gagal memperbarui nama profil. Coba lagi ya.", "error");
           return;
         }
       }
@@ -836,7 +834,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         name: clean,
         avatarInitial: clean.slice(0, 1).toUpperCase(),
       });
-      showToast("Nama profil diperbarui di database", "success");
+      showToast("Nama profil berhasil diperbarui", "success");
     },
     [showToast, user]
   );

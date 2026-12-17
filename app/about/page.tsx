@@ -59,11 +59,11 @@ export default function AboutPage() {
           <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
             <ShieldCheck className="h-6 w-6 text-accent" />
             <h2 className="mt-3 font-display text-lg font-semibold text-white">
-              Siap Cloud & Backup Lokal
+              Tersimpan Aman di Akunmu
             </h2>
             <p className="mt-1.5 text-sm text-white/65">
-              Mendukung ekspor/impor data library JSON serta integrasi opsional
-              Supabase & Cloudinary.
+              Daftar favorit dan riwayat bacamu tersimpan otomatis di akun agar
+              tetap aman meski berganti perangkat.
             </p>
           </div>
         </div>

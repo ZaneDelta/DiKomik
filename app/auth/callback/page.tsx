@@ -14,7 +14,7 @@ function AuthCallbackInner() {
   const [status, setStatus] = useState<"loading" | "success" | "error">(
     "loading"
   );
-  const [message, setMessage] = useState("Memverifikasi sesi Supabase...");
+  const [message, setMessage] = useState("Memverifikasi akun kamu...");
 
   useEffect(() => {
     const code = searchParams.get("code");
@@ -29,7 +29,7 @@ function AuthCallbackInner() {
 
     if (!client) {
       setStatus("error");
-      setMessage("Supabase belum dikonfigurasi.");
+      setMessage("Layanan verifikasi akun sedang tidak tersedia.");
       return;
     }
 

@@ -32,12 +32,12 @@ export default function PrivacyPage() {
 
         <section className="space-y-2">
           <h2 className="font-display text-lg font-semibold text-accent">
-            2. Akun & Autentikasi Opsional
+            2. Akun & Sinkronisasi
           </h2>
           <p className="text-sm leading-relaxed text-white/75">
-            Apabila fitur sinkronisasi cloud diaktifkan melalui Supabase, alamat
-            email dan nama tampilan hanya digunakan untuk autentikasi dan
-            menyinkronkan bookmark antar perangkat. Kami tidak menjual atau
+            Jika kamu membuat akun, alamat email dan nama tampilan hanya
+            digunakan untuk masuk ke akunmu serta menyimpan daftar favorit dan
+            riwayat baca di berbagai perangkat. Kami tidak menjual atau
             membagikan data pribadi kepada pihak ketiga.
           </p>
         </section>

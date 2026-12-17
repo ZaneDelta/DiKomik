@@ -406,8 +406,8 @@ export default function ComicDetailClient({
 
         {isSupabaseConfigured && !user && (
           <p className="mt-2 text-xs text-white/50">
-            Klik ikon akun di pojok kanan atas untuk masuk ke akun Supabase dan
-            berkomentar.
+            Klik ikon akun di pojok kanan atas untuk masuk terlebih dahulu
+            sebelum berkomentar.
           </p>
         )}
 
