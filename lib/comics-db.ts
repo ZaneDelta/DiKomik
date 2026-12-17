@@ -89,7 +89,7 @@ function mapDbComic(row: DbComic): Comic {
     type: row.type,
     status: row.status,
     genres: Array.isArray(row.genres) ? row.genres : [],
-    rating: Math.min(5, Math.max(0, Number(row.rating) || 4.5)),
+    rating: Math.min(5, Math.max(0, Number(row.rating) || 5.0)),
     views: Number(row.views) || 0,
     releaseYear: Number(row.release_year) || 2026,
     updatedAt: (row.updated_at || new Date().toISOString()).slice(0, 10),

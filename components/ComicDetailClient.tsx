@@ -37,6 +37,7 @@ export default function ComicDetailClient({
   const {
     hydrated,
     user,
+    catalogComics,
     isBookmarked,
     toggleBookmark,
     history,
@@ -67,6 +68,8 @@ export default function ComicDetailClient({
     : undefined;
   const userRating = hydrated ? ratings[comic.slug] : undefined;
   const comicComments = hydrated ? getComments(comic.slug) : [];
+  const liveComic = catalogComics.find((c) => c.slug === comic.slug);
+  const displayRating = liveComic ? liveComic.rating : comic.rating;
 
   const firstChapter = useMemo(() => {
     const sorted = [...comic.chapters].sort((a, b) => a.number - b.number);
@@ -190,7 +193,7 @@ export default function ComicDetailClient({
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-white/80">
               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
                 <Star className="h-4 w-4 fill-amber-300" />
-                {comic.rating.toFixed(1)} / 5
+                {displayRating.toFixed(1)} / 5
               </span>
               <span className="inline-flex items-center gap-1.5 text-white/70">
                 <Eye className="h-4 w-4 text-accent" />

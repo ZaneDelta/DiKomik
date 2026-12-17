@@ -617,13 +617,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
           .then(({ error }) => {
             if (error) {
               showToast("Gagal menyimpan penilaian. Coba lagi ya.", "error");
+            } else {
+              refreshCatalog();
             }
           });
       }
 
       showToast(`Rating ${clamped}/5 bintang tersimpan`, "success");
     },
-    [persist, showToast, user]
+    [persist, refreshCatalog, showToast, user]
   );
 
   const getComments = useCallback(

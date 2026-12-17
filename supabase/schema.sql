@@ -109,7 +109,7 @@ create table if not exists public.comics (
   type text not null check (type in ('Manhwa', 'Manga', 'Manhua')),
   status text not null check (status in ('Ongoing', 'Completed', 'Hiatus')),
   genres text[] not null default '{}',
-  rating numeric(3, 2) not null default 4.50 check (rating >= 0 and rating <= 5),
+  rating numeric(3, 2) not null default 5.00 check (rating >= 0 and rating <= 5),
   views bigint not null default 0,
   release_year integer not null default 2026,
   featured boolean not null default false,
@@ -389,3 +389,38 @@ create policy "Admins delete comic-media" on storage.objects
     bucket_id = 'comic-media'
     and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
   );
+
+-- ============================================================================
+-- 7. AUTO-CALCULATE COMIC RATING FROM READER SUBMISSIONS (DEFAULT 5.00)
+-- ============================================================================
+create or replace function public.recalculate_comic_rating()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_slug text;
+  v_avg numeric(3, 2);
+begin
+  v_slug := coalesce(new.comic_slug, old.comic_slug);
+
+  select coalesce(round(avg(score)::numeric, 2), 5.00)
+  into v_avg
+  from public.comic_ratings
+  where comic_slug = v_slug;
+
+  update public.comics
+  set rating = v_avg
+  where slug = v_slug;
+
+  return coalesce(new, old);
+end;
+$$;
+
+revoke execute on function public.recalculate_comic_rating() from public, anon, authenticated;
+
+drop trigger if exists trg_recalculate_comic_rating on public.comic_ratings;
+create trigger trg_recalculate_comic_rating
+  after insert or update or delete on public.comic_ratings
+  for each row execute function public.recalculate_comic_rating();

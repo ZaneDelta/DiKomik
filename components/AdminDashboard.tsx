@@ -119,7 +119,6 @@ const EMPTY_COMIC_FORM = {
   author: "",
   artist: "",
   releaseYear: 2026,
-  rating: 4.5,
   views: 0,
   featured: false,
   genres: ["Action"] as string[],
@@ -166,6 +165,8 @@ export default function AdminDashboard() {
   const [comicCategoryFilter, setComicCategoryFilter] = useState<
     ComicCategory | "All"
   >("All");
+  const [selectedComicIds, setSelectedComicIds] = useState<string[]>([]);
+  const [bulkDeletingComics, setBulkDeletingComics] = useState(false);
   const [handledEditParam, setHandledEditParam] = useState<string | null>(null);
 
   // Chapter Form State
@@ -189,8 +190,10 @@ export default function AdminDashboard() {
     cloudName: string | null;
   }>({ checked: false, configured: false, cloudName: null });
 
-  // Comments Search
+  // Comments Search & Bulk Selection
   const [commentQuery, setCommentQuery] = useState("");
+  const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
+  const [bulkDeletingComments, setBulkDeletingComments] = useState(false);
 
   // Banner Form
   const [bannerAlt, setBannerAlt] = useState("");
@@ -320,7 +323,6 @@ export default function AdminDashboard() {
         author: found.author,
         artist: found.artist,
         releaseYear: found.release_year,
-        rating: Number(found.rating) || 4.5,
         views: Number(found.views) || 0,
         featured: found.featured,
         genres: found.genres ?? [],
@@ -472,7 +474,7 @@ export default function AdminDashboard() {
         finalCoverUrl = "/comics/covers/bayangan-pedang-nirwana.svg";
       }
 
-      const payload = {
+      const basePayload = {
         slug: cleanSlug,
         title: cleanTitle,
         alt_title: comicForm.altTitle.trim() || cleanTitle,
@@ -483,7 +485,6 @@ export default function AdminDashboard() {
         type: comicForm.type,
         status: comicForm.status,
         genres: comicForm.genres.length > 0 ? comicForm.genres : ["Action"],
-        rating: Math.min(5, Math.max(1, Number(comicForm.rating) || 4.5)),
         views: Math.max(0, Math.floor(Number(comicForm.views) || 0)),
         release_year: Number(comicForm.releaseYear) || 2026,
         featured: comicForm.featured,
@@ -494,14 +495,14 @@ export default function AdminDashboard() {
       if (comicForm.id) {
         const { error } = await client
           .from("comics")
-          .update(payload)
+          .update(basePayload)
           .eq("id", comicForm.id);
         if (error) throw new Error(error.message);
         showToast("Komik berhasil diperbarui!", "success");
       } else {
         const { data, error } = await client
           .from("comics")
-          .insert(payload)
+          .insert({ ...basePayload, rating: 5.0 })
           .select("id")
           .single();
         if (error) throw new Error(error.message);
@@ -523,6 +524,28 @@ export default function AdminDashboard() {
     }
   }
 
+  async function cleanupCloudinaryUrls(urls: string[]) {
+    const cloudinaryUrls = urls.filter((u) =>
+      u.includes("res.cloudinary.com/")
+    );
+    if (cloudinaryUrls.length === 0) return;
+
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data: sessionData } = await client.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) return;
+
+    fetch("/api/admin/cloudinary-sign", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ urls: cloudinaryUrls }),
+    }).catch(() => {});
+  }
+
   async function handleDeleteComic(comic: DbComicRow) {
     if (
       !window.confirm(
@@ -534,15 +557,103 @@ export default function AdminDashboard() {
     const client = getSupabaseClient();
     if (!client) return;
 
+    const pageUrls = (comic.chapters ?? []).flatMap((ch) =>
+      (ch.chapter_pages ?? []).map((p) => p.image_url)
+    );
+
     const { error } = await client.from("comics").delete().eq("id", comic.id);
     if (error) {
       showToast(`Gagal menghapus komik: ${error.message}`, "error");
       return;
     }
 
+    await cleanupCloudinaryUrls(pageUrls);
+    setSelectedComicIds((prev) => prev.filter((id) => id !== comic.id));
+    if (comicForm.id === comic.id) {
+      setComicForm(EMPTY_COMIC_FORM);
+      setSlugTouched(false);
+    }
     showToast(`Komik "${comic.title}" dihapus`, "info");
     if (selectedComicId === comic.id) setSelectedComicId("");
     await Promise.all([loadAllAdminData(), refreshCatalog()]);
+  }
+
+  function toggleSelectComic(comicId: string) {
+    setSelectedComicIds((prev) =>
+      prev.includes(comicId)
+        ? prev.filter((id) => id !== comicId)
+        : [...prev, comicId]
+    );
+  }
+
+  function toggleSelectAllVisibleComics() {
+    const visibleIds = filteredDbComics.map((c) => c.id);
+    const allSelected =
+      visibleIds.length > 0 &&
+      visibleIds.every((id) => selectedComicIds.includes(id));
+
+    if (allSelected) {
+      setSelectedComicIds((prev) =>
+        prev.filter((id) => !visibleIds.includes(id))
+      );
+    } else {
+      setSelectedComicIds((prev) =>
+        Array.from(new Set([...prev, ...visibleIds]))
+      );
+    }
+  }
+
+  async function handleBulkDeleteComics() {
+    if (selectedComicIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Hapus ${selectedComicIds.length} komik terpilih beserta seluruh chapter dan halamannya?`
+      )
+    ) {
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    setBulkDeletingComics(true);
+    try {
+      const targetComics = dbComics.filter((c) =>
+        selectedComicIds.includes(c.id)
+      );
+      const pageUrls = targetComics.flatMap((comic) =>
+        (comic.chapters ?? []).flatMap((ch) =>
+          (ch.chapter_pages ?? []).map((p) => p.image_url)
+        )
+      );
+
+      const { error } = await client
+        .from("comics")
+        .delete()
+        .in("id", selectedComicIds);
+      if (error) throw new Error(error.message);
+
+      await cleanupCloudinaryUrls(pageUrls);
+
+      const count = selectedComicIds.length;
+      if (selectedComicIds.includes(comicForm.id)) {
+        setComicForm(EMPTY_COMIC_FORM);
+        setSlugTouched(false);
+      }
+      if (selectedComicIds.includes(selectedComicId)) {
+        setSelectedComicId("");
+      }
+      setSelectedComicIds([]);
+      showToast(`${count} komik berhasil dihapus`, "info");
+      await Promise.all([loadAllAdminData(), refreshCatalog()]);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal menghapus komik terpilih.",
+        "error"
+      );
+    } finally {
+      setBulkDeletingComics(false);
+    }
   }
 
   function startEditComic(comic: DbComicRow) {
@@ -557,7 +668,6 @@ export default function AdminDashboard() {
       author: comic.author,
       artist: comic.artist,
       releaseYear: comic.release_year,
-      rating: Number(comic.rating) || 4.5,
       views: Number(comic.views) || 0,
       featured: comic.featured,
       genres: comic.genres ?? [],
@@ -800,7 +910,61 @@ export default function AdminDashboard() {
     }
 
     setDbComments((prev) => prev.filter((c) => c.id !== commentId));
+    setSelectedCommentIds((prev) => prev.filter((id) => id !== commentId));
     showToast("Komentar berhasil dihapus", "info");
+  }
+
+  function toggleSelectComment(commentId: string) {
+    setSelectedCommentIds((prev) =>
+      prev.includes(commentId)
+        ? prev.filter((id) => id !== commentId)
+        : [...prev, commentId]
+    );
+  }
+
+  function toggleSelectAllVisibleComments() {
+    const visibleIds = filteredComments.map((c) => c.id);
+    const allSelected =
+      visibleIds.length > 0 &&
+      visibleIds.every((id) => selectedCommentIds.includes(id));
+
+    if (allSelected) {
+      setSelectedCommentIds((prev) =>
+        prev.filter((id) => !visibleIds.includes(id))
+      );
+    } else {
+      setSelectedCommentIds((prev) =>
+        Array.from(new Set([...prev, ...visibleIds]))
+      );
+    }
+  }
+
+  async function handleBulkDeleteComments() {
+    if (selectedCommentIds.length === 0) return;
+    if (!window.confirm(`Hapus ${selectedCommentIds.length} komentar terpilih?`)) {
+      return;
+    }
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    setBulkDeletingComments(true);
+    const { error } = await client
+      .from("comments")
+      .delete()
+      .in("id", selectedCommentIds);
+    setBulkDeletingComments(false);
+
+    if (error) {
+      showToast(`Gagal menghapus komentar: ${error.message}`, "error");
+      return;
+    }
+
+    const count = selectedCommentIds.length;
+    setDbComments((prev) =>
+      prev.filter((c) => !selectedCommentIds.includes(c.id))
+    );
+    setSelectedCommentIds([]);
+    showToast(`${count} komentar berhasil dihapus`, "info");
   }
 
   async function handleAddBanner(e: React.FormEvent) {
@@ -1673,7 +1837,7 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-white/70">
                   Tahun Rilis
@@ -1687,25 +1851,6 @@ export default function AdminDashboard() {
                     setComicForm((prev) => ({
                       ...prev,
                       releaseYear: Number(e.target.value) || 2026,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-white/70">
-                  Rating (1–5)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={1}
-                  max={5}
-                  value={comicForm.rating}
-                  onChange={(e) =>
-                    setComicForm((prev) => ({
-                      ...prev,
-                      rating: Number(e.target.value) || 4.5,
                     }))
                   }
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
@@ -1743,6 +1888,11 @@ export default function AdminDashboard() {
                 Pilihan Editor
               </label>
             </div>
+            <p className="text-[11px] text-white/45">
+              Rating komik dihitung otomatis dari penilaian pembaca (default{" "}
+              <span className="font-semibold text-amber-300">5.0 ★</span> jika
+              belum ada penilaian).
+            </p>
 
             {/* Genres */}
             <div>
@@ -1914,19 +2064,75 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="mt-4 max-h-[820px] space-y-3 overflow-y-auto pr-1">
+            {/* Multi-select Bulk Delete Bar */}
+            {filteredDbComics.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-white/80">
+                  <input
+                    type="checkbox"
+                    checked={
+                      filteredDbComics.length > 0 &&
+                      filteredDbComics.every((c) =>
+                        selectedComicIds.includes(c.id)
+                      )
+                    }
+                    onChange={toggleSelectAllVisibleComics}
+                    className="h-4 w-4 cursor-pointer accent-accent"
+                  />
+                  <span>Pilih Semua ({filteredDbComics.length})</span>
+                </label>
+
+                {selectedComicIds.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+                      {selectedComicIds.length} dipilih
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedComicIds([])}
+                      className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-white/70 hover:bg-white/10 hover:text-white"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBulkDeleteComics}
+                      disabled={bulkDeletingComics}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {bulkDeletingComics
+                        ? "Menghapus..."
+                        : `Hapus Terpilih (${selectedComicIds.length})`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-3 max-h-[820px] space-y-3 overflow-y-auto pr-1">
               {filteredDbComics.map((comic) => {
                 const isEditing = comicForm.id === comic.id;
+                const isSelected = selectedComicIds.includes(comic.id);
                 return (
                 <div
                   key={comic.id}
                   className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors sm:flex-row sm:items-center ${
                     isEditing
                       ? "border-accent bg-accent/10"
+                      : isSelected
+                      ? "border-rose-400/50 bg-rose-500/10"
                       : "border-white/10 bg-white/[0.03]"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelectComic(comic.id)}
+                      aria-label={`Pilih ${comic.title}`}
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                    />
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={comic.cover_url}
@@ -2390,33 +2596,93 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <div className="mt-5 space-y-3">
-            {filteredComments.map((c) => (
+          {filteredComments.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-white/80">
+                <input
+                  type="checkbox"
+                  checked={
+                    filteredComments.length > 0 &&
+                    filteredComments.every((c) =>
+                      selectedCommentIds.includes(c.id)
+                    )
+                  }
+                  onChange={toggleSelectAllVisibleComments}
+                  className="h-4 w-4 cursor-pointer accent-accent"
+                />
+                <span>Pilih Semua ({filteredComments.length})</span>
+              </label>
+
+              {selectedCommentIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+                    {selectedCommentIds.length} dipilih
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCommentIds([])}
+                    className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-white/70 hover:bg-white/10 hover:text-white"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteComments}
+                    disabled={bulkDeletingComments}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {bulkDeletingComments
+                      ? "Menghapus..."
+                      : `Hapus Terpilih (${selectedCommentIds.length})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="mt-4 space-y-3">
+            {filteredComments.map((c) => {
+              const isSelected = selectedCommentIds.includes(c.id);
+              return (
               <div
                 key={c.id}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-start"
+                className={`flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-start ${
+                  isSelected
+                    ? "border-rose-400/50 bg-rose-500/10"
+                    : "border-white/10 bg-white/[0.03]"
+                }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-semibold text-accent">
-                      {c.author_name}
-                    </span>
-                    <span className="text-white/35">•</span>
-                    <Link
-                      href={`/comic/${c.comic_slug}`}
-                      className="text-white/70 underline hover:text-accent"
-                    >
-                      /comic/{c.comic_slug}
-                    </Link>
-                    <span className="text-white/35">•</span>
-                    <span className="text-white/45">
-                      {new Date(c.created_at).toLocaleString("id-ID", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                    </span>
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleSelectComment(c.id)}
+                    aria-label={`Pilih komentar ${c.author_name}`}
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-accent">
+                        {c.author_name}
+                      </span>
+                      <span className="text-white/35">•</span>
+                      <Link
+                        href={`/comic/${c.comic_slug}`}
+                        className="text-white/70 underline hover:text-accent"
+                      >
+                        /comic/{c.comic_slug}
+                      </Link>
+                      <span className="text-white/35">•</span>
+                      <span className="text-white/45">
+                        {new Date(c.created_at).toLocaleString("id-ID", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-white/85">{c.content}</p>
                   </div>
-                  <p className="mt-2 text-sm text-white/85">{c.content}</p>
                 </div>
 
                 <button
@@ -2428,7 +2694,8 @@ export default function AdminDashboard() {
                   Hapus
                 </button>
               </div>
-            ))}
+              );
+            })}
 
             {filteredComments.length === 0 && (
               <p className="py-12 text-center text-sm text-white/50">
