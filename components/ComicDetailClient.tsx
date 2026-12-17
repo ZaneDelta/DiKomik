@@ -8,6 +8,7 @@ import {
   Bookmark,
   BookOpen,
   Calendar,
+  Edit3,
   Eye,
   MessageSquare,
   Play,
@@ -270,6 +271,16 @@ export default function ComicDetailClient({
                 <Share2 className="h-4 w-4" />
                 Bagikan
               </button>
+
+              {user?.isAdmin && (
+                <Link
+                  href={`/admin?edit=${encodeURIComponent(comic.slug)}`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/15 px-4 py-3 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-400/25"
+                >
+                  <Edit3 className="h-4 w-4" />
+                  Edit Komik
+                </Link>
+              )}
             </div>
 
             {/* User Rating Bar (1-5 Bintang) */}

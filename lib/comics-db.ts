@@ -113,15 +113,11 @@ export async function fetchCatalogComics(): Promise<Comic[]> {
       )
       .order("updated_at", { ascending: false });
 
-    if (error || !data) {
+    if (error || !data || data.length === 0) {
       return dummyComics;
     }
 
-    const dbComics = (data as unknown as DbComic[]).map(mapDbComic);
-    const dbSlugs = new Set(dbComics.map((c) => c.slug));
-    const remainingSeed = dummyComics.filter((c) => !dbSlugs.has(c.slug));
-
-    return [...dbComics, ...remainingSeed];
+    return (data as unknown as DbComic[]).map(mapDbComic);
   } catch {
     return dummyComics;
   }
@@ -143,6 +139,15 @@ export async function fetchComicBySlug(
 
       if (!error && data) {
         return mapDbComic(data as unknown as DbComic);
+      }
+
+      if (!error && !data) {
+        const { count } = await client
+          .from("comics")
+          .select("id", { count: "exact", head: true });
+        if ((count ?? 0) > 0) {
+          return undefined;
+        }
       }
     } catch {
       // Fallback to built-in catalog below

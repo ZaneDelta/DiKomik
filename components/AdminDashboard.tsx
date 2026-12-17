@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowUp,
@@ -66,7 +67,7 @@ interface DbComicRow {
     title: string;
     read_time: string;
     published_at: string;
-    chapter_pages?: { id: string }[];
+    chapter_pages?: { id: string; page_number: number; image_url: string }[];
   }[];
 }
 
@@ -119,6 +120,7 @@ const EMPTY_COMIC_FORM = {
   artist: "",
   releaseYear: 2026,
   rating: 4.5,
+  views: 0,
   featured: false,
   genres: ["Action"] as string[],
   synopsis: "",
@@ -126,6 +128,7 @@ const EMPTY_COMIC_FORM = {
 };
 
 export default function AdminDashboard() {
+  const searchParams = useSearchParams();
   const {
     user,
     authLoading,
@@ -156,11 +159,18 @@ export default function AdminDashboard() {
   const [comicForm, setComicForm] = useState(EMPTY_COMIC_FORM);
   const [slugTouched, setSlugTouched] = useState(false);
   const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>("");
+  const [customGenre, setCustomGenre] = useState("");
   const [savingComic, setSavingComic] = useState(false);
   const [comicSearch, setComicSearch] = useState("");
+  const [comicCategoryFilter, setComicCategoryFilter] = useState<
+    ComicCategory | "All"
+  >("All");
+  const [handledEditParam, setHandledEditParam] = useState<string | null>(null);
 
   // Chapter Form State
   const [selectedComicId, setSelectedComicId] = useState("");
+  const [editingChapterId, setEditingChapterId] = useState("");
   const [chapterNumber, setChapterNumber] = useState("1");
   const [chapterLabel, setChapterLabel] = useState("Chapter 01");
   const [chapterTitle, setChapterTitle] = useState("");
@@ -168,6 +178,7 @@ export default function AdminDashboard() {
   const [chapterDate, setChapterDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
+  const [existingPageUrls, setExistingPageUrls] = useState<string[]>([]);
   const [pageFiles, setPageFiles] = useState<File[]>([]);
   const [pageUrlsText, setPageUrlsText] = useState("");
   const [savingChapter, setSavingChapter] = useState(false);
@@ -199,7 +210,7 @@ export default function AdminDashboard() {
           client
             .from("comics")
             .select(
-              "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, chapter_pages(id))"
+              "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, chapter_pages(id, page_number, image_url))"
             )
             .order("updated_at", { ascending: false }),
           client
@@ -252,6 +263,50 @@ export default function AdminDashboard() {
       loadAllAdminData();
     }
   }, [loadAllAdminData, user?.isAdmin]);
+
+  // Live preview URL for newly picked cover file
+  useEffect(() => {
+    if (!coverFile) {
+      setCoverPreviewUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(coverFile);
+    setCoverPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [coverFile]);
+
+  // Open edit form automatically if navigated via /admin?edit=<slug>
+  useEffect(() => {
+    const editSlug = searchParams.get("edit");
+    if (!editSlug || editSlug === handledEditParam || dbComics.length === 0) {
+      return;
+    }
+    const found = dbComics.find((c) => c.slug === editSlug);
+    if (found) {
+      setComicForm({
+        id: found.id,
+        title: found.title,
+        slug: found.slug,
+        altTitle: found.alt_title ?? "",
+        category: found.category,
+        type: found.type,
+        status: found.status,
+        author: found.author,
+        artist: found.artist,
+        releaseYear: found.release_year,
+        rating: Number(found.rating) || 4.5,
+        views: Number(found.views) || 0,
+        featured: found.featured,
+        genres: found.genres ?? [],
+        synopsis: found.synopsis ?? "",
+        coverUrl: found.cover_url ?? "",
+      });
+      setSlugTouched(true);
+      setCoverFile(null);
+      setTab("comics");
+      setHandledEditParam(editSlug);
+    }
+  }, [dbComics, handledEditParam, searchParams]);
 
   async function uploadToStorage(file: File, folder: string): Promise<string> {
     const client = getSupabaseClient();
@@ -326,6 +381,7 @@ export default function AdminDashboard() {
         status: comicForm.status,
         genres: comicForm.genres.length > 0 ? comicForm.genres : ["Action"],
         rating: Math.min(5, Math.max(1, Number(comicForm.rating) || 4.5)),
+        views: Math.max(0, Math.floor(Number(comicForm.views) || 0)),
         release_year: Number(comicForm.releaseYear) || 2026,
         featured: comicForm.featured,
         cover_url: finalCoverUrl,
@@ -399,6 +455,7 @@ export default function AdminDashboard() {
       artist: comic.artist,
       releaseYear: comic.release_year,
       rating: Number(comic.rating) || 4.5,
+      views: Number(comic.views) || 0,
       featured: comic.featured,
       genres: comic.genres ?? [],
       synopsis: comic.synopsis ?? "",
@@ -408,6 +465,47 @@ export default function AdminDashboard() {
     setCoverFile(null);
     setTab("comics");
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetChapterForm(nextNum = 1) {
+    setEditingChapterId("");
+    setChapterNumber(String(nextNum));
+    setChapterLabel(`Chapter ${String(nextNum).padStart(2, "0")}`);
+    setChapterTitle("");
+    setChapterReadTime("5 menit");
+    setChapterDate(new Date().toISOString().slice(0, 10));
+    setExistingPageUrls([]);
+    setPageFiles([]);
+    setPageUrlsText("");
+  }
+
+  function startEditChapter(
+    ch: NonNullable<DbComicRow["chapters"]>[number]
+  ) {
+    setEditingChapterId(ch.id);
+    setChapterNumber(String(ch.chapter_number));
+    setChapterLabel(ch.chapter_label);
+    setChapterTitle(ch.title || "");
+    setChapterReadTime(ch.read_time || "5 menit");
+    setChapterDate(ch.published_at || new Date().toISOString().slice(0, 10));
+    const sortedPages = [...(ch.chapter_pages ?? [])]
+      .sort((a, b) => a.page_number - b.page_number)
+      .map((p) => p.image_url);
+    setExistingPageUrls(sortedPages);
+    setPageFiles([]);
+    setPageUrlsText("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function moveExistingPage(index: number, direction: -1 | 1) {
+    setExistingPageUrls((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
   }
 
   async function handleAddChapter(e: React.FormEvent) {
@@ -434,7 +532,11 @@ export default function AdminDashboard() {
       .map((u) => u.trim())
       .filter(Boolean);
 
-    if (pageFiles.length === 0 && manualUrls.length === 0) {
+    if (
+      existingPageUrls.length === 0 &&
+      pageFiles.length === 0 &&
+      manualUrls.length === 0
+    ) {
       showToast(
         "Unggah minimal 1 gambar halaman atau masukkan URL halaman.",
         "error"
@@ -453,28 +555,51 @@ export default function AdminDashboard() {
         uploadedUrls.push(url);
       }
 
-      const allPages = [...uploadedUrls, ...manualUrls];
+      const allPages = [...existingPageUrls, ...uploadedUrls, ...manualUrls];
+      let savedChapterId = editingChapterId;
 
-      const { data: chapterRow, error: chErr } = await client
-        .from("chapters")
-        .insert({
-          comic_id: targetComic.id,
-          slug: chSlug,
-          chapter_number: num,
-          chapter_label: label,
-          title: chapterTitle.trim(),
-          read_time: chapterReadTime.trim() || "5 menit",
-          published_at: chapterDate || new Date().toISOString().slice(0, 10),
-        })
-        .select("id")
-        .single();
+      if (editingChapterId) {
+        const { error: updErr } = await client
+          .from("chapters")
+          .update({
+            slug: chSlug,
+            chapter_number: num,
+            chapter_label: label,
+            title: chapterTitle.trim(),
+            read_time: chapterReadTime.trim() || "5 menit",
+            published_at: chapterDate || new Date().toISOString().slice(0, 10),
+          })
+          .eq("id", editingChapterId);
+        if (updErr) throw new Error(updErr.message);
 
-      if (chErr || !chapterRow) {
-        throw new Error(chErr?.message ?? "Gagal membuat chapter.");
+        const { error: delPagesErr } = await client
+          .from("chapter_pages")
+          .delete()
+          .eq("chapter_id", editingChapterId);
+        if (delPagesErr) throw new Error(delPagesErr.message);
+      } else {
+        const { data: chapterRow, error: chErr } = await client
+          .from("chapters")
+          .insert({
+            comic_id: targetComic.id,
+            slug: chSlug,
+            chapter_number: num,
+            chapter_label: label,
+            title: chapterTitle.trim(),
+            read_time: chapterReadTime.trim() || "5 menit",
+            published_at: chapterDate || new Date().toISOString().slice(0, 10),
+          })
+          .select("id")
+          .single();
+
+        if (chErr || !chapterRow) {
+          throw new Error(chErr?.message ?? "Gagal membuat chapter.");
+        }
+        savedChapterId = chapterRow.id as string;
       }
 
       const pageRows = allPages.map((imageUrl, idx) => ({
-        chapter_id: chapterRow.id as string,
+        chapter_id: savedChapterId,
         page_number: idx + 1,
         image_url: imageUrl,
       }));
@@ -492,19 +617,17 @@ export default function AdminDashboard() {
         .eq("id", targetComic.id);
 
       const nextNum = Math.floor(num) + 1;
-      setChapterNumber(String(nextNum));
-      setChapterLabel(`Chapter ${String(nextNum).padStart(2, "0")}`);
-      setChapterTitle("");
-      setPageFiles([]);
-      setPageUrlsText("");
       showToast(
-        `${label} (${allPages.length} halaman) berhasil diunggah!`,
+        editingChapterId
+          ? `${label} (${allPages.length} halaman) berhasil diperbarui!`
+          : `${label} (${allPages.length} halaman) berhasil diunggah!`,
         "success"
       );
+      resetChapterForm(nextNum);
       await Promise.all([loadAllAdminData(), refreshCatalog()]);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : "Gagal mengunggah chapter.",
+        err instanceof Error ? err.message : "Gagal menyimpan chapter.",
         "error"
       );
     } finally {
@@ -736,14 +859,26 @@ export default function AdminDashboard() {
 
   const filteredDbComics = useMemo(() => {
     const q = comicSearch.trim().toLowerCase();
-    if (!q) return dbComics;
-    return dbComics.filter(
-      (c) =>
+    return dbComics.filter((c) => {
+      if (
+        comicCategoryFilter !== "All" &&
+        c.category !== comicCategoryFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         c.title.toLowerCase().includes(q) ||
         c.slug.toLowerCase().includes(q) ||
         c.author.toLowerCase().includes(q)
-    );
-  }, [comicSearch, dbComics]);
+      );
+    });
+  }, [comicCategoryFilter, comicSearch, dbComics]);
+
+  const availableGenres = useMemo(
+    () => Array.from(new Set([...ALL_GENRES, ...comicForm.genres])).sort(),
+    [comicForm.genres]
+  );
 
   const filteredComments = useMemo(() => {
     const q = commentQuery.trim().toLowerCase();
@@ -1355,7 +1490,7 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 items-end gap-3">
+            <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-medium text-white/70">
                   Tahun Rilis
@@ -1393,6 +1528,23 @@ export default function AdminDashboard() {
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
                 />
               </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-white/70">
+                  Pembaca
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={comicForm.views}
+                  onChange={(e) =>
+                    setComicForm((prev) => ({
+                      ...prev,
+                      views: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
+                />
+              </div>
               <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white">
                 <input
                   type="checkbox"
@@ -1415,7 +1567,7 @@ export default function AdminDashboard() {
                 Genre
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {ALL_GENRES.map((g) => {
+                {availableGenres.map((g) => {
                   const active = comicForm.genres.includes(g);
                   return (
                     <button
@@ -1440,36 +1592,74 @@ export default function AdminDashboard() {
                   );
                 })}
               </div>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={customGenre}
+                  onChange={(e) => setCustomGenre(e.target.value)}
+                  placeholder="Tambah genre lain (mis. Isekai)..."
+                  className="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const g = customGenre.trim();
+                    if (!g) return;
+                    if (!comicForm.genres.includes(g)) {
+                      setComicForm((prev) => ({
+                        ...prev,
+                        genres: [...prev.genres, g],
+                      }));
+                    }
+                    setCustomGenre("");
+                  }}
+                  className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                >
+                  + Tambah
+                </button>
+              </div>
             </div>
 
-            {/* Cover Upload or URL */}
-            <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+            {/* Cover Upload or URL + Live Preview */}
+            <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
               <label className="block text-xs font-semibold text-white">
-                Cover Komik (Upload File atau URL)
+                Sampul / Cover Komik (Upload File atau URL)
               </label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => setCoverFile(e.target.files?.[0] ?? null)}
-                className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
-              />
-              {coverFile && (
-                <p className="text-[11px] text-accent">
-                  File terpilih: {coverFile.name}
-                </p>
-              )}
-              <input
-                type="text"
-                value={comicForm.coverUrl}
-                onChange={(e) =>
-                  setComicForm((prev) => ({
-                    ...prev,
-                    coverUrl: e.target.value,
-                  }))
-                }
-                placeholder="Atau tempel URL cover https://..."
-                className="w-full rounded-lg border border-white/10 bg-background px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
-              />
+              <div className="flex items-start gap-3">
+                {(coverPreviewUrl || comicForm.coverUrl) && (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={coverPreviewUrl || comicForm.coverUrl}
+                    alt="Preview sampul"
+                    className="h-24 w-[72px] shrink-0 rounded-md border border-white/15 object-cover"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setCoverFile(e.target.files?.[0] ?? null)}
+                    className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
+                  />
+                  {coverFile && (
+                    <p className="truncate text-[11px] text-accent">
+                      Sampul baru siap diunggah: {coverFile.name}
+                    </p>
+                  )}
+                  <input
+                    type="text"
+                    value={comicForm.coverUrl}
+                    onChange={(e) =>
+                      setComicForm((prev) => ({
+                        ...prev,
+                        coverUrl: e.target.value,
+                      }))
+                    }
+                    placeholder="Atau tempel URL cover https://..."
+                    className="w-full rounded-lg border border-white/10 bg-background px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+                  />
+                </div>
+              </div>
             </div>
 
             <div>
@@ -1504,29 +1694,54 @@ export default function AdminDashboard() {
             </button>
           </form>
 
-          {/* Uploaded Comics List */}
+          {/* All Comics List (Editable) */}
           <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-7">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <h2 className="font-display text-lg font-bold text-white">
-                Daftar Komik Upload ({dbComics.length})
+                Semua Komik ({filteredDbComics.length} / {dbComics.length})
               </h2>
-              <div className="relative sm:w-56">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
-                <input
-                  type="text"
-                  value={comicSearch}
-                  onChange={(e) => setComicSearch(e.target.value)}
-                  placeholder="Cari komik..."
-                  className="h-9 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-3 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filter kategori"
+                  value={comicCategoryFilter}
+                  onChange={(e) =>
+                    setComicCategoryFilter(
+                      e.target.value as ComicCategory | "All"
+                    )
+                  }
+                  className="h-9 rounded-lg border border-white/10 bg-background px-2.5 text-xs text-white focus:border-accent focus:outline-none"
+                >
+                  <option value="All">Semua Kategori</option>
+                  {ALL_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <div className="relative sm:w-52">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                  <input
+                    type="text"
+                    value={comicSearch}
+                    onChange={(e) => setComicSearch(e.target.value)}
+                    placeholder="Cari judul atau author..."
+                    className="h-9 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-3 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
 
-            <div className="mt-4 space-y-3">
-              {filteredDbComics.map((comic) => (
+            <div className="mt-4 max-h-[820px] space-y-3 overflow-y-auto pr-1">
+              {filteredDbComics.map((comic) => {
+                const isEditing = comicForm.id === comic.id;
+                return (
                 <div
                   key={comic.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3.5 sm:flex-row sm:items-center"
+                  className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors sm:flex-row sm:items-center ${
+                    isEditing
+                      ? "border-accent bg-accent/10"
+                      : "border-white/10 bg-white/[0.03]"
+                  }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1586,7 +1801,8 @@ export default function AdminDashboard() {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {filteredDbComics.length === 0 && (
                 <div className="rounded-xl border border-dashed border-white/15 py-12 text-center text-xs text-white/55">
@@ -1606,9 +1822,20 @@ export default function AdminDashboard() {
             onSubmit={handleAddChapter}
             className="space-y-4 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-6"
           >
-            <h2 className="font-display text-lg font-bold text-white">
-              Upload Chapter Baru
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-white">
+                {editingChapterId ? "Edit Chapter" : "Upload Chapter Baru"}
+              </h2>
+              {editingChapterId && (
+                <button
+                  type="button"
+                  onClick={() => resetChapterForm(1)}
+                  className="text-xs font-semibold text-accent hover:underline"
+                >
+                  Batal Edit
+                </button>
+              )}
+            </div>
 
             {dbComics.length === 0 ? (
               <div className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-4 text-xs text-amber-100">
@@ -1630,7 +1857,10 @@ export default function AdminDashboard() {
                   </label>
                   <select
                     value={selectedComicId}
-                    onChange={(e) => setSelectedComicId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedComicId(e.target.value);
+                      resetChapterForm(1);
+                    }}
                     className="w-full rounded-lg border border-white/10 bg-background px-3 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
                   >
                     {dbComics.map((c) => (
@@ -1716,10 +1946,64 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                {/* Multi-file uploader */}
+                {/* Multi-file uploader & existing pages */}
                 <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  {existingPageUrls.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold text-accent">
+                        Halaman Saat Ini ({existingPageUrls.length} halaman):
+                      </p>
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                        {existingPageUrls.map((url, idx) => (
+                          <div
+                            key={`${url}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-black/30 px-3 py-1.5 text-xs"
+                          >
+                            <span className="truncate text-white/85">
+                              {idx + 1}. {url}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => moveExistingPage(idx, -1)}
+                                disabled={idx === 0}
+                                className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
+                                aria-label="Geser halaman naik"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveExistingPage(idx, 1)}
+                                disabled={idx === existingPageUrls.length - 1}
+                                className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
+                                aria-label="Geser halaman turun"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExistingPageUrls((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                className="rounded p-1 text-rose-300 hover:bg-rose-500/15"
+                                aria-label="Hapus halaman"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <label className="block text-xs font-semibold text-white">
-                    Upload Gambar Halaman (bisa pilih banyak file sekaligus)
+                    {editingChapterId
+                      ? "Tambah Gambar Halaman Baru (opsional)"
+                      : "Upload Gambar Halaman (bisa pilih banyak file sekaligus)"}
                   </label>
                   <input
                     type="file"
@@ -1806,6 +2090,8 @@ export default function AdminDashboard() {
                   <Upload className="h-4 w-4" />
                   {savingChapter
                     ? "Mengunggah Halaman & Menyimpan..."
+                    : editingChapterId
+                    ? "Simpan Perubahan Chapter"
                     : "Publikasikan Chapter"}
                 </button>
               </>
@@ -1846,6 +2132,14 @@ export default function AdminDashboard() {
                       </div>
 
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startEditChapter(ch)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/15"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
                         <Link
                           href={`/read/${selectedComic.slug}/${ch.slug}`}
                           className="rounded-lg bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25"
