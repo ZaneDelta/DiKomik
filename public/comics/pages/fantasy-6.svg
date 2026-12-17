@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
+  <defs>
+    <linearGradient id="pBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#08101C"/>
+      <stop offset="100%" stop-color="#050808"/>
+    </linearGradient>
+    <linearGradient id="panelSky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0D1615"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="1200" fill="url(#pBg)"/>
+
+  <!-- Panel 1: Establishing scene -->
+  <rect x="36" y="36" width="728" height="350" rx="10" fill="url(#panelSky)" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4"/>
+  <path d="M56 350 L230 190 L410 350 Z" fill="#060D0C" opacity="0.75"/>
+  <path d="M320 350 L530 150 L740 350 Z" fill="#38BDF8" opacity="0.24"/>
+  <circle cx="620" cy="125" r="46" fill="#38BDF8" opacity="0.4"/>
+  <rect x="58" y="58" width="380" height="72" rx="20" fill="#FFFFFF"/>
+  <text x="80" y="90" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#060D0C">Pintu rahasia perpustakaan terlarang perla</text>
+  <text x="80" y="114" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#060D0C">han terbuka.</text>
+
+  <!-- Panel 2 Left: Action close-up -->
+  <rect x="36" y="408" width="352" height="370" rx="10" fill="#101B1A" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4"/>
+  <line x1="50" y1="430" x2="360" y2="750" stroke="#38BDF8" stroke-width="6" opacity="0.45"/>
+  <line x1="360" y1="430" x2="50" y2="750" stroke="#38BDF8" stroke-width="3" opacity="0.35"/>
+  <circle cx="212" cy="590" r="88" fill="#38BDF8" opacity="0.22" stroke="#38BDF8" stroke-width="3"/>
+  <text x="212" y="605" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="40" font-weight="900" fill="#FFFFFF" letter-spacing="2">BERSAMBUNG</text>
+
+  <!-- Panel 3 Right: Character reaction -->
+  <rect x="412" y="408" width="352" height="370" rx="10" fill="#0D1615" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4"/>
+  <circle cx="588" cy="545" r="64" fill="#FFFFFF" opacity="0.14"/>
+  <path d="M500 755 C500 660 676 660 676 755 Z" fill="#FFFFFF" opacity="0.18"/>
+  <rect x="434" y="432" width="308" height="68" rx="18" fill="#FFFFFF"/>
+  <text x="454" y="463" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#060D0C">Petualangan baru dimulai di halaman</text>
+  <text x="454" y="485" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#060D0C"> selanjutnya!</text>
+
+  <!-- Panel 4 Bottom: Wide dramatic panel -->
+  <rect x="36" y="800" width="728" height="340" rx="10" fill="#0B1312" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4"/>
+  <path d="M36 1050 Q260 920 460 1030 T764 960 L764 1140 L36 1140 Z" fill="#38BDF8" opacity="0.24"/>
+  <path d="M120 900 L680 900" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="2" stroke-dasharray="10 8"/>
+  <text x="400" y="965" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#FFFFFF" fill-opacity="0.9">DiKOMIK Reader • Halaman 6</text>
+  <text x="400" y="1000" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="600" fill="#38BDF8">Gunakan mode Webtoon atau Satu Halaman • Panah Kiri/Kanan untuk navigasi</text>
+
+  <text x="400" y="1176" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" fill-opacity="0.45">- 6 / 6 -</text>
+</svg>

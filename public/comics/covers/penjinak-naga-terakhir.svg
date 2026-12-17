@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#180A04"/>
+      <stop offset="55%" stop-color="#7C2D12"/>
+      <stop offset="100%" stop-color="#060D0C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="52%">
+      <stop offset="0%" stop-color="#F97316" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#180A04" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bottomFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#060D0C" stop-opacity="0"/>
+      <stop offset="65%" stop-color="#060D0C" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#060D0C" stop-opacity="0.98"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1.5" fill="#FFFFFF" fill-opacity="0.08"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bgGrad)"/>
+  <rect width="600" height="800" fill="url(#dots)"/>
+  <circle cx="300" cy="310" r="240" fill="url(#glow)"/>
+  
+        <polygon points="300,170 430,320 300,470 170,320" fill="#7C2D12" stroke="#F97316" stroke-width="5" opacity="0.85"/>
+        <circle cx="300" cy="320" r="70" fill="#F97316" opacity="0.65"/>
+        <circle cx="300" cy="320" r="120" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="6 8" fill="none" opacity="0.45"/>
+      
+  <rect x="24" y="24" width="552" height="752" rx="18" fill="none" stroke="#F97316" stroke-opacity="0.32" stroke-width="2"/>
+  <rect x="44" y="46" width="114" height="34" rx="8" fill="#F97316"/>
+  <text x="101" y="69" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="800" fill="#060D0C">MANHWA</text>
+  <text x="552" y="69" text-anchor="end" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" fill-opacity="0.72">DiKOMIK</text>
+  <rect x="0" y="460" width="600" height="340" fill="url(#bottomFade)"/>
+  <text x="48" y="576" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#F97316">Fantasy • Action</text>
+  <text x="48" y="625" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="36" font-weight="800" fill="#FFFFFF" letter-spacing="0.4">Penjinak Naga</text>
+<text x="48" y="669" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="36" font-weight="800" fill="#FFFFFF" letter-spacing="0.4">Terakhir</text>
+</svg>

@@ -4,26 +4,32 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url("https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap");
-
-:root {
-  --font-display: "Chakra Petch", sans-serif;
-  --font-body: "Manrope", sans-serif;
+html {
+  scroll-behavior: smooth;
+  color-scheme: dark;
 }
 
 html,
 body {
   background-color: #060d0c;
   color: #ffffff;
-  font-family: var(--font-body);
+  font-family: var(--font-body), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
 }
 
 * {
   box-sizing: border-box;
 }
 
+:focus-visible {
+  outline: 2px solid #1cba9d;
+  outline-offset: 2px;
+}
+
 /* Lebar fleksibel: 100% di HP/Tablet, dan maksimal 1440px di layar desktop besar */
 .page-canvas {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
@@ -33,20 +39,20 @@ body {
 
 /* Padding responsif: Kecil di HP (16px/24px) dan melebar di Desktop (90px) */
 .page-content {
-  padding-left: 1rem;      /* 16px default HP */
+  padding-left: 1rem;
   padding-right: 1rem;
 }
 
 @media (min-width: 640px) {
   .page-content {
-    padding-left: 1.5rem;  /* 24px Tablet */
+    padding-left: 1.5rem;
     padding-right: 1.5rem;
   }
 }
 
 @media (min-width: 1024px) {
   .page-content {
-    padding-left: 5.625rem; /* 90px Desktop */
+    padding-left: 5.625rem;
     padding-right: 5.625rem;
   }
 }
@@ -58,6 +64,9 @@ body {
 ::-webkit-scrollbar-thumb {
   background-color: #1cba9d55;
   border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: #1cba9d99;
 }
 ::-webkit-scrollbar-track {
   background-color: transparent;
