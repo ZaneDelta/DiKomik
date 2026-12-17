@@ -132,6 +132,23 @@ function safeParse<T>(raw: string | null, fallback: T): T {
   }
 }
 
+function normalizeFiveStarScore(score: number): number {
+  const num = Number(score);
+  if (!Number.isFinite(num)) return 1;
+  const scaled = num > 5 ? Math.round(num / 2) : Math.round(num);
+  return Math.min(5, Math.max(1, scaled));
+}
+
+function normalizeRatingsMap(
+  raw: Record<string, number>
+): Record<string, number> {
+  const normalized: Record<string, number> = {};
+  for (const [slug, score] of Object.entries(raw)) {
+    normalized[slug] = normalizeFiveStarScore(score);
+  }
+  return normalized;
+}
+
 function mapSupabaseAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes("invalid login credentials")) {
@@ -320,7 +337,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
         if (!ratingsRes.error && ratingsRes.data) {
           const nextRatings: Record<string, number> = {};
           for (const row of ratingsRes.data) {
-            nextRatings[row.comic_slug as string] = Number(row.score);
+            nextRatings[row.comic_slug as string] = normalizeFiveStarScore(
+              Number(row.score)
+            );
           }
           setRatings(nextRatings);
           persist(STORAGE_KEYS.ratings, nextRatings);
@@ -341,7 +360,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
     setReadChapters(
       safeParse(localStorage.getItem(STORAGE_KEYS.readChapters), {})
     );
-    setRatings(safeParse(localStorage.getItem(STORAGE_KEYS.ratings), {}));
+    setRatings(
+      normalizeRatingsMap(
+        safeParse<Record<string, number>>(
+          localStorage.getItem(STORAGE_KEYS.ratings),
+          {}
+        )
+      )
+    );
     setComments(
       safeParse(localStorage.getItem(STORAGE_KEYS.comments), DEFAULT_COMMENTS)
     );
@@ -542,7 +568,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const rateComic = useCallback(
     (slug: string, score: number) => {
-      const clamped = Math.min(10, Math.max(1, score));
+      const clamped = normalizeFiveStarScore(score);
       setRatings((prev) => {
         const next = { ...prev, [slug]: clamped };
         persist(STORAGE_KEYS.ratings, next);
@@ -569,7 +595,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           });
       }
 
-      showToast(`Rating ${clamped}/10 tersimpan`, "success");
+      showToast(`Rating ${clamped}/5 bintang tersimpan`, "success");
     },
     [persist, showToast, user]
   );
@@ -876,8 +902,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
           persist(STORAGE_KEYS.readChapters, parsed.readChapters);
         }
         if (parsed.ratings && typeof parsed.ratings === "object") {
-          setRatings(parsed.ratings);
-          persist(STORAGE_KEYS.ratings, parsed.ratings);
+          const normalized = normalizeRatingsMap(parsed.ratings);
+          setRatings(normalized);
+          persist(STORAGE_KEYS.ratings, normalized);
         }
         showToast("Data library berhasil dipulihkan", "success");
         return true;

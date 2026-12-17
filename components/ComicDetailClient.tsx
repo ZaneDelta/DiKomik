@@ -53,6 +53,7 @@ export default function ComicDetailClient({
   const [sortDesc, setSortDesc] = useState(true);
   const [commentText, setCommentText] = useState("");
   const [postingComment, setPostingComment] = useState(false);
+  const [hoverRating, setHoverRating] = useState<number | null>(null);
 
   useEffect(() => {
     loadComments(comic.slug);
@@ -188,7 +189,7 @@ export default function ComicDetailClient({
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-white/80">
               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
                 <Star className="h-4 w-4 fill-amber-300" />
-                {comic.rating.toFixed(1)} / 10
+                {comic.rating.toFixed(1)} / 5
               </span>
               <span className="inline-flex items-center gap-1.5 text-white/70">
                 <Eye className="h-4 w-4 text-accent" />
@@ -271,31 +272,39 @@ export default function ComicDetailClient({
               </button>
             </div>
 
-            {/* User Rating Bar */}
-            <div className="mt-5 flex flex-wrap items-center gap-2 text-xs text-white/60">
+            {/* User Rating Bar (1-5 Bintang) */}
+            <div className="mt-5 flex flex-wrap items-center gap-2.5 text-xs text-white/60">
               <span>Nilai komik ini:</span>
-              <div className="flex items-center gap-1">
-                {[6, 7, 8, 9, 10].map((score) => {
-                  const active = userRating === score;
+              <div
+                className="flex items-center gap-1"
+                onMouseLeave={() => setHoverRating(null)}
+              >
+                {[1, 2, 3, 4, 5].map((star) => {
+                  const preview = hoverRating ?? userRating ?? 0;
+                  const filled = star <= preview;
                   return (
                     <button
-                      key={score}
+                      key={star}
                       type="button"
-                      onClick={() => rateComic(comic.slug, score)}
-                      className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
-                        active
-                          ? "bg-amber-400 text-background"
-                          : "bg-white/5 text-white/70 hover:bg-white/15"
-                      }`}
+                      onMouseEnter={() => setHoverRating(star)}
+                      onClick={() => rateComic(comic.slug, star)}
+                      aria-label={`Beri ${star} bintang`}
+                      className="rounded p-1 transition-transform hover:scale-110 focus:outline-none"
                     >
-                      {score}★
+                      <Star
+                        className={`h-5 w-5 transition-colors ${
+                          filled
+                            ? "fill-amber-400 text-amber-400"
+                            : "text-white/30 hover:text-amber-300"
+                        }`}
+                      />
                     </button>
                   );
                 })}
               </div>
               {userRating && (
-                <span className="text-amber-300">
-                  Nilai kamu: {userRating}/10
+                <span className="font-medium text-amber-300">
+                  Nilai kamu: {userRating} / 5
                 </span>
               )}
             </div>

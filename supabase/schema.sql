@@ -80,7 +80,7 @@ create table if not exists public.comic_ratings (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   comic_slug text not null,
-  score integer not null check (score between 1 and 10),
+  score integer not null check (score between 1 and 5),
   updated_at timestamptz not null default now(),
   unique (user_id, comic_slug)
 );
@@ -109,7 +109,7 @@ create table if not exists public.comics (
   type text not null check (type in ('Manhwa', 'Manga', 'Manhua')),
   status text not null check (status in ('Ongoing', 'Completed', 'Hiatus')),
   genres text[] not null default '{}',
-  rating numeric(3, 2) not null default 8.50,
+  rating numeric(3, 2) not null default 4.50 check (rating >= 0 and rating <= 5),
   views bigint not null default 0,
   release_year integer not null default 2026,
   featured boolean not null default false,
