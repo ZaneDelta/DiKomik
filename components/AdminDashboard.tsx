@@ -182,6 +182,12 @@ export default function AdminDashboard() {
   const [pageFiles, setPageFiles] = useState<File[]>([]);
   const [pageUrlsText, setPageUrlsText] = useState("");
   const [savingChapter, setSavingChapter] = useState(false);
+  const [chapterUploadProgress, setChapterUploadProgress] = useState("");
+  const [cloudinaryStatus, setCloudinaryStatus] = useState<{
+    checked: boolean;
+    configured: boolean;
+    cloudName: string | null;
+  }>({ checked: false, configured: false, cloudName: null });
 
   // Comments Search
   const [commentQuery, setCommentQuery] = useState("");
@@ -252,6 +258,26 @@ export default function AdminDashboard() {
       }
       if (!profilesRes.error && profilesRes.data) {
         setDbProfiles(profilesRes.data as DbProfileRow[]);
+      }
+
+      // Check Cloudinary status for chapter page storage
+      const { data: sessionData } = await client.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (accessToken) {
+        const cldRes = await fetch("/api/admin/cloudinary-sign", {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (cldRes.ok) {
+          const info = (await cldRes.json()) as {
+            configured: boolean;
+            cloudName: string | null;
+          };
+          setCloudinaryStatus({
+            checked: true,
+            configured: info.configured,
+            cloudName: info.cloudName,
+          });
+        }
       }
     } finally {
       setLoadingData(false);
@@ -334,6 +360,83 @@ export default function AdminDashboard() {
       .from("comic-media")
       .getPublicUrl(objectPath);
     return data.publicUrl;
+  }
+
+  async function uploadChapterPageToCloudinary(
+    file: File,
+    comicSlug: string,
+    chapterSlug: string
+  ): Promise<string> {
+    const client = getSupabaseClient();
+    if (!client) throw new Error("Sesi admin tidak tersedia.");
+
+    const { data: sessionData } = await client.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      throw new Error("Sesi admin kedaluwarsa. Silakan masuk ulang.");
+    }
+
+    const folder = `dikomik/chapters/${comicSlug}/${chapterSlug}`;
+    const signRes = await fetch("/api/admin/cloudinary-sign", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ folder }),
+    });
+
+    const signData = (await signRes.json()) as {
+      cloudName?: string;
+      apiKey?: string;
+      timestamp?: number;
+      signature?: string;
+      folder?: string;
+      error?: string;
+    };
+
+    if (!signRes.ok || !signData.cloudName || !signData.signature) {
+      throw new Error(
+        signData.error ??
+          "Cloudinary belum dikonfigurasi. Tambahkan CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, dan CLOUDINARY_API_SECRET di Vercel."
+      );
+    }
+
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("api_key", signData.apiKey ?? "");
+    formData.append("timestamp", String(signData.timestamp ?? ""));
+    formData.append("signature", signData.signature);
+    formData.append("folder", signData.folder ?? folder);
+
+    const uploadRes = await fetch(
+      `https://api.cloudinary.com/v1_1/${signData.cloudName}/image/upload`,
+      {
+        method: "POST",
+        body: formData,
+      }
+    );
+
+    const uploaded = (await uploadRes.json()) as {
+      secure_url?: string;
+      error?: { message?: string };
+    };
+
+    if (!uploadRes.ok || !uploaded.secure_url) {
+      throw new Error(
+        uploaded.error?.message
+          ? `Cloudinary error: ${uploaded.error.message}`
+          : "Gagal mengunggah halaman komik ke Cloudinary."
+      );
+    }
+
+    // Apply automatic WebP/AVIF & quality compression for fast reader loading
+    return uploaded.secure_url.includes("/image/upload/f_auto")
+      ? uploaded.secure_url
+      : uploaded.secure_url.replace(
+          "/image/upload/",
+          "/image/upload/f_auto,q_auto/"
+        );
   }
 
   async function handleAdminLogin(e: React.FormEvent) {
@@ -545,15 +648,21 @@ export default function AdminDashboard() {
     }
 
     setSavingChapter(true);
+    setChapterUploadProgress("");
     try {
       const uploadedUrls: string[] = [];
-      for (const file of pageFiles) {
-        const url = await uploadToStorage(
-          file,
-          `chapters/${targetComic.slug}/${chSlug}`
+      for (let i = 0; i < pageFiles.length; i++) {
+        setChapterUploadProgress(
+          `Mengunggah halaman ${i + 1} / ${pageFiles.length} ke Cloudinary...`
+        );
+        const url = await uploadChapterPageToCloudinary(
+          pageFiles[i],
+          targetComic.slug,
+          chSlug
         );
         uploadedUrls.push(url);
       }
+      setChapterUploadProgress("Menyimpan metadata chapter ke Supabase...");
 
       const allPages = [...existingPageUrls, ...uploadedUrls, ...manualUrls];
       let savedChapterId = editingChapterId;
@@ -632,10 +741,15 @@ export default function AdminDashboard() {
       );
     } finally {
       setSavingChapter(false);
+      setChapterUploadProgress("");
     }
   }
 
-  async function handleDeleteChapter(chapterId: string, label: string) {
+  async function handleDeleteChapter(
+    chapterId: string,
+    label: string,
+    pageUrls: string[] = []
+  ) {
     if (!window.confirm(`Hapus ${label}?`)) return;
     const client = getSupabaseClient();
     if (!client) return;
@@ -647,6 +761,25 @@ export default function AdminDashboard() {
     if (error) {
       showToast(`Gagal menghapus chapter: ${error.message}`, "error");
       return;
+    }
+
+    // Clean up Cloudinary page files in the background if any belong to Cloudinary
+    const cloudinaryUrls = pageUrls.filter((u) =>
+      u.includes("res.cloudinary.com/")
+    );
+    if (cloudinaryUrls.length > 0) {
+      const { data: sessionData } = await client.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (accessToken) {
+        fetch("/api/admin/cloudinary-sign", {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ urls: cloudinaryUrls }),
+        }).catch(() => {});
+      }
     }
 
     showToast(`${label} dihapus`, "info");
@@ -1149,6 +1282,56 @@ export default function AdminDashboard() {
               </p>
               <p className="mt-1 text-[11px] text-white/45">
                 Termasuk akun admin
+              </p>
+            </div>
+          </div>
+
+          {/* Storage Split Status */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="rounded-xl border border-accent/25 bg-accent/5 p-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-accent">
+                Database Utama • Supabase
+              </p>
+              <p className="mt-1 text-xs text-white/75">
+                Menyimpan akun pengguna, bookmark, riwayat baca, rating,
+                komentar, metadata komik/chapter, sampul, dan banner.
+              </p>
+            </div>
+            <div
+              className={`rounded-xl border p-4 ${
+                cloudinaryStatus.configured
+                  ? "border-emerald-400/30 bg-emerald-400/5"
+                  : "border-amber-400/30 bg-amber-400/10"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p
+                  className={`text-xs font-bold uppercase tracking-wider ${
+                    cloudinaryStatus.configured
+                      ? "text-emerald-300"
+                      : "text-amber-300"
+                  }`}
+                >
+                  Penyimpanan Halaman Komik • Cloudinary
+                </p>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    cloudinaryStatus.configured
+                      ? "bg-emerald-400/20 text-emerald-200"
+                      : "bg-amber-400/20 text-amber-200"
+                  }`}
+                >
+                  {cloudinaryStatus.checked
+                    ? cloudinaryStatus.configured
+                      ? `Aktif (${cloudinaryStatus.cloudName})`
+                      : "Perlu Env Vercel"
+                    : "Memeriksa..."}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-white/75">
+                {cloudinaryStatus.configured
+                  ? "Semua file gambar halaman chapter otomatis diunggah langsung ke Cloudinary CDN dengan optimasi WebP/AVIF."
+                  : "Pasang CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, dan CLOUDINARY_API_SECRET di Environment Variables Vercel lalu redeploy."}
               </p>
             </div>
           </div>
@@ -2002,9 +2185,18 @@ export default function AdminDashboard() {
 
                   <label className="block text-xs font-semibold text-white">
                     {editingChapterId
-                      ? "Tambah Gambar Halaman Baru (opsional)"
-                      : "Upload Gambar Halaman (bisa pilih banyak file sekaligus)"}
+                      ? "Tambah Gambar Halaman Baru ke Cloudinary (opsional)"
+                      : "Upload Gambar Halaman ke Cloudinary (bisa pilih banyak file sekaligus)"}
                   </label>
+                  {cloudinaryStatus.checked && !cloudinaryStatus.configured && (
+                    <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
+                      Cloudinary belum terhubung di Vercel. Tambahkan{" "}
+                      <code>CLOUDINARY_CLOUD_NAME</code>,{" "}
+                      <code>CLOUDINARY_API_KEY</code>, dan{" "}
+                      <code>CLOUDINARY_API_SECRET</code> di Environment
+                      Variables Vercel (atau tempel URL gambar di kotak bawah).
+                    </p>
+                  )}
                   <input
                     type="file"
                     multiple
@@ -2089,7 +2281,7 @@ export default function AdminDashboard() {
                 >
                   <Upload className="h-4 w-4" />
                   {savingChapter
-                    ? "Mengunggah Halaman & Menyimpan..."
+                    ? chapterUploadProgress || "Mengunggah Halaman & Menyimpan..."
                     : editingChapterId
                     ? "Simpan Perubahan Chapter"
                     : "Publikasikan Chapter"}
@@ -2149,7 +2341,11 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={() =>
-                            handleDeleteChapter(ch.id, ch.chapter_label)
+                            handleDeleteChapter(
+                              ch.id,
+                              ch.chapter_label,
+                              (ch.chapter_pages ?? []).map((p) => p.image_url)
+                            )
                           }
                           aria-label="Hapus chapter"
                           className="rounded-lg bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"

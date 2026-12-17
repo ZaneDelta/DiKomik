@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
-import { getAllComics } from "@/lib/comics";
+import { isCloudinaryServerConfigured } from "@/cloudinary";
+import { fetchCatalogComics } from "@/lib/comics-db";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const cloudinaryConfigured = Boolean(
-    process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME
-  );
-
+  const cloudinaryConfigured = isCloudinaryServerConfigured();
   let supabaseDatabaseReachable = false;
   let supabaseHint: string | undefined;
 
@@ -31,11 +29,13 @@ export async function GET() {
     }
   }
 
+  const comics = await fetchCatalogComics();
+
   return NextResponse.json({
     status: "ok",
     service: "DiKOMIK",
     timestamp: new Date().toISOString(),
-    totalComics: getAllComics().length,
+    totalComics: comics.length,
     integrations: {
       supabaseConfigured: isSupabaseConfigured,
       supabaseDatabaseReachable,

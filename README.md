@@ -14,6 +14,20 @@ DiKOMIK adalah aplikasi web pembaca komik (Manhwa, Manga, dan Manhua) berbahasa 
 - **Library & Akun Supabase (`/library` & `/auth/callback`)**: Autentikasi Masuk/Daftar dengan Supabase Auth, sinkronisasi otomatis bookmark, riwayat baca, chapter terbaca, rating, komentar, serta Export/Import backup JSON.
 - **Halaman Informasi & API**: `/about`, `/dmca`, `/privacy`, `/contact`, `/api/health`, `/api/comics`, `/api/comics/[slug]`, `sitemap.xml`, `robots.txt`, dan `manifest.webmanifest`.
 
+## Arsitektur Penyimpanan Terpisah (Supabase + Cloudinary)
+
+- **Supabase (PostgreSQL + Auth + Storage `comic-media`)**: menyimpan akun pengguna, bookmark, riwayat baca, rating, komentar, pesan kontak, metadata komik/chapter, sampul, dan banner.
+- **Cloudinary (`dikomik/chapters/<comic-slug>/<chapter-slug>`)**: menyimpan khusus seluruh **file gambar halaman komik** menggunakan **signed direct upload** dari `/admin` (aman, melewati batas payload 4.5 MB serverless Vercel, serta otomatis terkompresi `f_auto,q_auto` WebP/AVIF).
+
+### Environment Variables Cloudinary di Vercel
+
+Tambahkan variabel berikut di **Vercel Project → Settings → Environment Variables** lalu **Redeploy**:
+
+- `CLOUDINARY_CLOUD_NAME`
+- `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` (isi sama dengan `CLOUDINARY_CLOUD_NAME`)
+- `CLOUDINARY_API_KEY`
+- `CLOUDINARY_API_SECRET` (pilih tipe **Secret** / Sensitive)
+
 ## Menghubungkan Supabase di Vercel
 
 1. **Buat Project Supabase** di [supabase.com](https://supabase.com) atau hubungkan langsung melalui **Vercel Marketplace → Supabase Integration**.
