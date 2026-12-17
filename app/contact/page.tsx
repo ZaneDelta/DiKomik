@@ -1,23 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Mail, MessageSquarePlus, Send } from "lucide-react";
+import { CheckCircle2, MessageSquarePlus, Send } from "lucide-react";
 import { useApp } from "@/components/Providers";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
+const TOPICS = [
+  { value: "request", label: "Request Komik Baru" },
+  { value: "bug", label: "Laporan Halaman / Chapter Rusak" },
+  { value: "ads", label: "Kerja Sama & Iklan" },
+] as const;
+
 export default function ContactPage() {
-  const { showToast } = useApp();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [topic, setTopic] = useState("request");
+  const { user, showToast } = useApp();
+  const [topic, setTopic] = useState<string>("request");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !email.trim() || !message.trim()) {
-      showToast("Mohon lengkapi semua kolom wajib.", "error");
+    if (!message.trim()) {
+      showToast("Mohon tulis pesanmu terlebih dahulu.", "error");
       return;
     }
 
@@ -25,8 +29,8 @@ export default function ContactPage() {
     const client = getSupabaseClient();
     if (isSupabaseConfigured && client) {
       const { error } = await client.from("contact_messages").insert({
-        name: name.trim(),
-        email: email.trim(),
+        name: user?.name?.trim() || "Pembaca Tamu",
+        email: user?.email?.trim() || "-",
         topic,
         message: message.trim(),
       });
@@ -39,9 +43,7 @@ export default function ContactPage() {
     setSubmitting(false);
 
     setSent(true);
-    showToast("Pesan berhasil dikirim! Terima kasih atas masukannya.", "success");
-    setName("");
-    setEmail("");
+    showToast("Pesan berhasil dikirim ke Inbox Admin!", "success");
     setMessage("");
   }
 
@@ -54,23 +56,18 @@ export default function ContactPage() {
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-white/65">
             Punya request judul komik baru, menemukan chapter rusak, atau ingin
-            bekerja sama pemasangan iklan? Kirim pesan melalui formulir ini.
+            bekerja sama pemasangan iklan? Kirim pesan langsung melalui formulir
+            ini.
           </p>
 
           <div className="mt-6 space-y-4 text-sm">
-            <div className="flex items-start gap-3">
-              <Mail className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
-              <div>
-                <p className="font-semibold text-white">Email Redaksi</p>
-                <p className="text-white/60">halo@dikomik.id</p>
-              </div>
-            </div>
             <div className="flex items-start gap-3">
               <MessageSquarePlus className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
               <div>
                 <p className="font-semibold text-white">Request & Lapor Bug</p>
                 <p className="text-white/60">
-                  Sertakan judul komik dan nomor chapter agar cepat ditangani.
+                  Sertakan judul komik dan nomor chapter agar cepat ditangani
+                  oleh admin.
                 </p>
               </div>
             </div>
@@ -85,8 +82,8 @@ export default function ContactPage() {
                 Pesan Terkirim!
               </h2>
               <p className="mt-1 max-w-sm text-sm text-white/65">
-                Terima kasih telah menghubungi tim DiKOMIK. Kami akan meninjau
-                pesanmu secepatnya.
+                Pesanmu sudah masuk ke Inbox Admin DiKOMIK dan akan segera kami
+                tinjau.
               </p>
               <button
                 type="button"
@@ -98,33 +95,6 @@ export default function ContactPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-white/70">
-                    Nama Lengkap *
-                  </label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Nama kamu"
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-white/70">
-                    Email *
-                  </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@email.com"
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="mb-1 block text-xs font-medium text-white/70">
                   Topik Pesan
@@ -134,10 +104,11 @@ export default function ContactPage() {
                   onChange={(e) => setTopic(e.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-background px-3.5 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
                 >
-                  <option value="request">Request Komik Baru</option>
-                  <option value="bug">Laporan Halaman / Chapter Rusak</option>
-                  <option value="ads">Kerja Sama & Iklan</option>
-                  <option value="dmca">Laporan Hak Cipta (DMCA)</option>
+                  {TOPICS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -146,10 +117,10 @@ export default function ContactPage() {
                   Pesan *
                 </label>
                 <textarea
-                  rows={4}
+                  rows={5}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Tulis detail pesanmu di sini..."
+                  placeholder="Tulis detail request komik, laporan chapter rusak, atau pesan kerja sama di sini..."
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
                 />
               </div>

@@ -39,7 +39,15 @@ type AdminTab =
   | "chapters"
   | "comments"
   | "inbox"
+  | "banners"
   | "users";
+
+const MESSAGE_TOPIC_LABEL: Record<string, string> = {
+  request: "Request Komik Baru",
+  bug: "Laporan Halaman / Chapter Rusak",
+  ads: "Kerja Sama & Iklan",
+  dmca: "Laporan Hak Cipta",
+};
 
 interface DbComicRow {
   id: string;
@@ -194,6 +202,13 @@ export default function AdminDashboard() {
   const [commentQuery, setCommentQuery] = useState("");
   const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
   const [bulkDeletingComments, setBulkDeletingComments] = useState(false);
+
+  // Inbox Admin Filters & Bulk Selection
+  const [inboxTopicFilter, setInboxTopicFilter] = useState<string>("all");
+  const [inboxStatusFilter, setInboxStatusFilter] = useState<string>("all");
+  const [inboxQuery, setInboxQuery] = useState("");
+  const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
+  const [bulkDeletingMessages, setBulkDeletingMessages] = useState(false);
 
   // Banner Form
   const [bannerAlt, setBannerAlt] = useState("");
@@ -1072,7 +1087,86 @@ export default function AdminDashboard() {
       return;
     }
     setDbMessages((prev) => prev.filter((m) => m.id !== msgId));
+    setSelectedMessageIds((prev) => prev.filter((id) => id !== msgId));
     showToast("Pesan dihapus", "info");
+  }
+
+  function toggleSelectMessage(msgId: string) {
+    setSelectedMessageIds((prev) =>
+      prev.includes(msgId)
+        ? prev.filter((id) => id !== msgId)
+        : [...prev, msgId]
+    );
+  }
+
+  function toggleSelectAllVisibleMessages() {
+    const visibleIds = filteredMessages.map((m) => m.id);
+    const allSelected =
+      visibleIds.length > 0 &&
+      visibleIds.every((id) => selectedMessageIds.includes(id));
+
+    if (allSelected) {
+      setSelectedMessageIds((prev) =>
+        prev.filter((id) => !visibleIds.includes(id))
+      );
+    } else {
+      setSelectedMessageIds((prev) =>
+        Array.from(new Set([...prev, ...visibleIds]))
+      );
+    }
+  }
+
+  async function handleBulkDeleteMessages() {
+    if (selectedMessageIds.length === 0) return;
+    if (!window.confirm(`Hapus ${selectedMessageIds.length} pesan terpilih?`)) {
+      return;
+    }
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    setBulkDeletingMessages(true);
+    const { error } = await client
+      .from("contact_messages")
+      .delete()
+      .in("id", selectedMessageIds);
+    setBulkDeletingMessages(false);
+
+    if (error) {
+      showToast(`Gagal menghapus pesan: ${error.message}`, "error");
+      return;
+    }
+
+    const count = selectedMessageIds.length;
+    setDbMessages((prev) =>
+      prev.filter((m) => !selectedMessageIds.includes(m.id))
+    );
+    setSelectedMessageIds([]);
+    showToast(`${count} pesan berhasil dihapus`, "info");
+  }
+
+  async function handleMarkAllMessagesRead() {
+    const unreadIds = dbMessages
+      .filter((m) => m.status === "unread")
+      .map((m) => m.id);
+    if (unreadIds.length === 0) return;
+
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const { error } = await client
+      .from("contact_messages")
+      .update({ status: "read" })
+      .in("id", unreadIds);
+
+    if (error) {
+      showToast("Gagal menandai pesan sebagai dibaca.", "error");
+      return;
+    }
+
+    setDbMessages((prev) =>
+      prev.map((m) => (m.status === "unread" ? { ...m, status: "read" } : m))
+    );
+    showToast("Semua pesan ditandai sudah dibaca", "success");
   }
 
   async function handleSetUserRole(
@@ -1187,6 +1281,24 @@ export default function AdminDashboard() {
         c.comic_slug.toLowerCase().includes(q)
     );
   }, [commentQuery, dbComments]);
+
+  const filteredMessages = useMemo(() => {
+    const q = inboxQuery.trim().toLowerCase();
+    return dbMessages.filter((m) => {
+      if (inboxTopicFilter !== "all" && m.topic !== inboxTopicFilter) {
+        return false;
+      }
+      if (inboxStatusFilter !== "all" && m.status !== inboxStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.message.toLowerCase().includes(q) ||
+        (MESSAGE_TOPIC_LABEL[m.topic] ?? m.topic).toLowerCase().includes(q)
+      );
+    });
+  }, [dbMessages, inboxQuery, inboxStatusFilter, inboxTopicFilter]);
 
   // 1. Loading State
   if (authLoading) {
@@ -1316,7 +1428,8 @@ export default function AdminDashboard() {
     { id: "comics", label: "Upload & Komik", icon: BookOpen, badge: dbComics.length },
     { id: "chapters", label: "Upload Chapter", icon: FilePlus2, badge: totalDbChapters },
     { id: "comments", label: "Moderasi Komentar", icon: MessageSquare, badge: dbComments.length },
-    { id: "inbox", label: "Banner & Pesan", icon: Inbox, badge: unreadMessagesCount || undefined },
+    { id: "inbox", label: "Inbox Admin", icon: Inbox, badge: unreadMessagesCount || dbMessages.length || undefined },
+    { id: "banners", label: "Banner", icon: ImageIcon, badge: dbBanners.length || undefined },
     { id: "users", label: "Pengguna & Akun", icon: Users, badge: dbProfiles.length },
   ];
 
@@ -1540,7 +1653,12 @@ export default function AdminDashboard() {
                 className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/10"
               >
                 <Inbox className="h-4 w-4 text-accent" />
-                Kelola Banner & Pesan
+                Buka Inbox Admin
+                {unreadMessagesCount > 0 && (
+                  <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                    {unreadMessagesCount}
+                  </span>
+                )}
               </button>
             </div>
           </div>
@@ -1615,8 +1733,8 @@ export default function AdminDashboard() {
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-white">
                         {m.name}{" "}
-                        <span className="font-normal text-white/45">
-                          ({m.topic})
+                        <span className="font-normal text-accent">
+                          • {MESSAGE_TOPIC_LABEL[m.topic] ?? m.topic}
                         </span>
                       </p>
                       <span
@@ -2706,14 +2824,208 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* TAB 5: BANNERS & CONTACT INBOX */}
+      {/* TAB 5: DEDICATED INBOX ADMIN */}
       {tab === "inbox" && (
+        <div className="mt-8 rounded-2xl border border-white/10 bg-surface p-6">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="flex items-center gap-2 font-display text-xl font-bold text-white">
+                <Inbox className="h-5 w-5 text-accent" />
+                Inbox Admin ({filteredMessages.length} / {dbMessages.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-white/55">
+                Semua request komik baru, laporan halaman/chapter rusak, dan
+                pesan kerja sama dari halaman Kontak masuk ke sini.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {unreadMessagesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllMessagesRead}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs font-semibold text-accent hover:bg-accent/20"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Tandai Semua Dibaca
+                </button>
+              )}
+              <select
+                aria-label="Filter topik pesan"
+                value={inboxTopicFilter}
+                onChange={(e) => setInboxTopicFilter(e.target.value)}
+                className="h-9 rounded-lg border border-white/10 bg-background px-2.5 text-xs text-white focus:border-accent focus:outline-none"
+              >
+                <option value="all">Semua Topik</option>
+                <option value="request">Request Komik Baru</option>
+                <option value="bug">Laporan Halaman / Chapter Rusak</option>
+                <option value="ads">Kerja Sama & Iklan</option>
+              </select>
+              <select
+                aria-label="Filter status pesan"
+                value={inboxStatusFilter}
+                onChange={(e) => setInboxStatusFilter(e.target.value)}
+                className="h-9 rounded-lg border border-white/10 bg-background px-2.5 text-xs text-white focus:border-accent focus:outline-none"
+              >
+                <option value="all">Semua Status</option>
+                <option value="unread">Belum Dibaca</option>
+                <option value="read">Dibaca</option>
+                <option value="resolved">Selesai</option>
+              </select>
+              <div className="relative sm:w-52">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                <input
+                  type="text"
+                  value={inboxQuery}
+                  onChange={(e) => setInboxQuery(e.target.value)}
+                  placeholder="Cari pesan..."
+                  className="h-9 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-3 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {filteredMessages.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-white/80">
+                <input
+                  type="checkbox"
+                  checked={
+                    filteredMessages.length > 0 &&
+                    filteredMessages.every((m) =>
+                      selectedMessageIds.includes(m.id)
+                    )
+                  }
+                  onChange={toggleSelectAllVisibleMessages}
+                  className="h-4 w-4 cursor-pointer accent-accent"
+                />
+                <span>Pilih Semua ({filteredMessages.length})</span>
+              </label>
+
+              {selectedMessageIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+                    {selectedMessageIds.length} dipilih
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMessageIds([])}
+                    className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-white/70 hover:bg-white/10 hover:text-white"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteMessages}
+                    disabled={bulkDeletingMessages}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {bulkDeletingMessages
+                      ? "Menghapus..."
+                      : `Hapus Terpilih (${selectedMessageIds.length})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="mt-4 space-y-3">
+            {filteredMessages.map((msg) => {
+              const isSelected = selectedMessageIds.includes(msg.id);
+              const showEmail = msg.email && msg.email !== "-";
+              return (
+                <div
+                  key={msg.id}
+                  className={`rounded-xl border p-4 transition-colors ${
+                    isSelected
+                      ? "border-rose-400/50 bg-rose-500/10"
+                      : msg.status === "unread"
+                      ? "border-accent/35 bg-accent/[0.06]"
+                      : "border-white/10 bg-white/[0.03]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectMessage(msg.id)}
+                        aria-label={`Pilih pesan dari ${msg.name}`}
+                        className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent">
+                            {MESSAGE_TOPIC_LABEL[msg.topic] ?? msg.topic}
+                          </span>
+                          <span className="text-sm font-semibold text-white">
+                            {msg.name}
+                          </span>
+                          {showEmail && (
+                            <span className="text-xs text-white/50">
+                              &lt;{msg.email}&gt;
+                            </span>
+                          )}
+                          <span className="text-[11px] text-white/45">
+                            •{" "}
+                            {new Date(msg.created_at).toLocaleString("id-ID", {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })}
+                          </span>
+                        </div>
+                        <p className="mt-2.5 whitespace-pre-wrap text-sm leading-relaxed text-white/85">
+                          {msg.message}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <select
+                        value={msg.status}
+                        onChange={(e) =>
+                          handleUpdateMessageStatus(
+                            msg.id,
+                            e.target.value as "unread" | "read" | "resolved"
+                          )
+                        }
+                        className="rounded-md border border-white/10 bg-background px-2.5 py-1.5 text-xs text-white focus:border-accent focus:outline-none"
+                      >
+                        <option value="unread">Belum Dibaca</option>
+                        <option value="read">Dibaca</option>
+                        <option value="resolved">Selesai</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMessage(msg.id)}
+                        aria-label="Hapus pesan"
+                        className="rounded-md bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {filteredMessages.length === 0 && (
+              <p className="py-12 text-center text-sm text-white/50">
+                Belum ada pesan yang sesuai dengan filter saat ini.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: BANNERS MANAGER */}
+      {tab === "banners" && (
         <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* Banners Manager */}
-          <div className="space-y-5 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-5">
+          <div className="space-y-4 rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-5">
             <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white">
               <ImageIcon className="h-5 w-5 text-accent" />
-              Kelola Banner Beranda
+              Tambah Banner Beranda
             </h2>
 
             <form onSubmit={handleAddBanner} className="space-y-3">
@@ -2757,31 +3069,37 @@ export default function AdminDashboard() {
               <button
                 type="submit"
                 disabled={savingBanner}
-                className="w-full rounded-lg bg-accent py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                className="w-full rounded-lg bg-accent py-2.5 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50"
               >
                 {savingBanner ? "Mengunggah..." : "Tambah Banner"}
               </button>
             </form>
+          </div>
 
-            <div className="space-y-2.5 border-t border-white/10 pt-4">
+          <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-7">
+            <h2 className="font-display text-lg font-bold text-white">
+              Daftar Banner ({dbBanners.length})
+            </h2>
+            <div className="mt-4 space-y-2.5">
               {dbBanners.map((b) => (
                 <div
                   key={b.id}
-                  className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] p-3"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3"
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={b.image_url}
                       alt={b.alt}
-                      className="h-10 w-16 shrink-0 rounded object-cover"
+                      className="h-12 w-20 shrink-0 rounded object-cover"
                     />
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-white">
+                      <p className="truncate text-sm font-semibold text-white">
                         {b.alt}
                       </p>
-                      <p className="text-[11px] text-white/45">
+                      <p className="text-xs text-white/45">
                         {b.is_active ? "Aktif" : "Nonaktif"}
+                        {b.href ? ` • ${b.href}` : ""}
                       </p>
                     </div>
                   </div>
@@ -2789,7 +3107,7 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={() => handleToggleBanner(b)}
-                      className="rounded-md bg-white/10 px-2 py-1 text-[11px] text-white hover:bg-white/15"
+                      className="rounded-md bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15"
                     >
                       {b.is_active ? "Matikan" : "Aktifkan"}
                     </button>
@@ -2805,78 +3123,9 @@ export default function AdminDashboard() {
                 </div>
               ))}
               {dbBanners.length === 0 && (
-                <p className="text-xs text-white/45">
+                <p className="py-10 text-center text-xs text-white/45">
                   Saat ini beranda memakai 2 banner bawaan. Tambahkan banner di
-                  atas untuk menggantinya secara dinamis.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Contact Messages */}
-          <div className="rounded-2xl border border-white/10 bg-surface p-6 lg:col-span-7">
-            <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white">
-              <Inbox className="h-5 w-5 text-accent" />
-              Kotak Masuk & Request Komik ({dbMessages.length})
-            </h2>
-
-            <div className="mt-4 space-y-3">
-              {dbMessages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className="rounded-xl border border-white/10 bg-white/[0.03] p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-white">
-                        {msg.name}{" "}
-                        <span className="text-xs font-normal text-white/50">
-                          &lt;{msg.email}&gt;
-                        </span>
-                      </p>
-                      <p className="text-[11px] text-accent">
-                        Topik: {msg.topic} •{" "}
-                        {new Date(msg.created_at).toLocaleString("id-ID", {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        value={msg.status}
-                        onChange={(e) =>
-                          handleUpdateMessageStatus(
-                            msg.id,
-                            e.target.value as "unread" | "read" | "resolved"
-                          )
-                        }
-                        className="rounded-md border border-white/10 bg-background px-2 py-1 text-xs text-white focus:border-accent focus:outline-none"
-                      >
-                        <option value="unread">Belum Dibaca</option>
-                        <option value="read">Dibaca</option>
-                        <option value="resolved">Selesai</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMessage(msg.id)}
-                        aria-label="Hapus pesan"
-                        className="rounded-md bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <p className="mt-2.5 whitespace-pre-wrap text-sm text-white/80">
-                    {msg.message}
-                  </p>
-                </div>
-              ))}
-
-              {dbMessages.length === 0 && (
-                <p className="py-12 text-center text-sm text-white/50">
-                  Belum ada pesan atau request komik yang masuk.
+                  sebelah kiri untuk menggantinya secara dinamis.
                 </p>
               )}
             </div>
