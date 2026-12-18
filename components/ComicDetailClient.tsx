@@ -388,7 +388,9 @@ export default function ComicDetailClient({
 
           {filteredChapters.length === 0 && (
             <p className="col-span-full py-6 text-center text-sm text-white/50">
-              Chapter tidak ditemukan untuk &ldquo;{chapterQuery}&rdquo;.
+              {comic.chapters.length === 0 || !chapterQuery.trim()
+                ? "Belum ada chapter yang tersedia untuk komik ini."
+                : `Chapter tidak ditemukan untuk \u201c${chapterQuery}\u201d.`}
             </p>
           )}
         </div>
