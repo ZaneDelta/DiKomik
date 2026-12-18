@@ -184,7 +184,6 @@ export default function AdminDashboard() {
   const [chapterNumber, setChapterNumber] = useState("1");
   const [chapterLabel, setChapterLabel] = useState("Chapter 01");
   const [chapterTitle, setChapterTitle] = useState("");
-  const [chapterReadTime, setChapterReadTime] = useState("5 menit");
   const [chapterDate, setChapterDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
@@ -759,7 +758,6 @@ export default function AdminDashboard() {
     setChapterNumber(String(nextNum));
     setChapterLabel(`Chapter ${String(nextNum).padStart(2, "0")}`);
     setChapterTitle("");
-    setChapterReadTime("5 menit");
     setChapterDate(new Date().toISOString().slice(0, 10));
     setExistingPageUrls([]);
     setPageFiles([]);
@@ -773,7 +771,6 @@ export default function AdminDashboard() {
     setChapterNumber(String(ch.chapter_number));
     setChapterLabel(ch.chapter_label);
     setChapterTitle(ch.title || "");
-    setChapterReadTime(ch.read_time || "5 menit");
     setChapterDate(ch.published_at || new Date().toISOString().slice(0, 10));
     const sortedPages = [...(ch.chapter_pages ?? [])]
       .sort((a, b) => a.page_number - b.page_number)
@@ -866,7 +863,6 @@ export default function AdminDashboard() {
             chapter_number: num,
             chapter_label: label,
             title: chapterTitle.trim(),
-            read_time: chapterReadTime.trim() || "5 menit",
             published_at: chapterDate || new Date().toISOString().slice(0, 10),
           })
           .eq("id", editingChapterId);
@@ -886,7 +882,6 @@ export default function AdminDashboard() {
             chapter_number: num,
             chapter_label: label,
             title: chapterTitle.trim(),
-            read_time: chapterReadTime.trim() || "5 menit",
             published_at: chapterDate || new Date().toISOString().slice(0, 10),
           })
           .select("id")
@@ -2451,8 +2446,8 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="sm:col-span-1">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
                     <label className="mb-1 block text-xs font-medium text-white/70">
                       Judul Chapter
                     </label>
@@ -2461,18 +2456,6 @@ export default function AdminDashboard() {
                       value={chapterTitle}
                       onChange={(e) => setChapterTitle(e.target.value)}
                       placeholder="Awal Mula"
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-white/70">
-                      Waktu Baca
-                    </label>
-                    <input
-                      type="text"
-                      value={chapterReadTime}
-                      onChange={(e) => setChapterReadTime(e.target.value)}
-                      placeholder="5 menit"
                       className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-accent focus:outline-none"
                     />
                   </div>
@@ -2679,7 +2662,7 @@ export default function AdminDashboard() {
                         </p>
                         <p className="text-xs text-white/50">
                           {ch.chapter_pages?.length ?? 0} halaman •{" "}
-                          {ch.read_time} • {ch.published_at}
+                          {ch.published_at}
                         </p>
                       </div>
 

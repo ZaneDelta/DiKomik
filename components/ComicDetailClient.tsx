@@ -375,13 +375,10 @@ export default function ComicDetailClient({
                     )}
                   </div>
                   <p className="mt-0.5 truncate text-xs text-white/50">
-                    {chapter.title} • {chapter.publishedAt}
+                    {chapter.title ? `${chapter.title} • ` : ""}
+                    {chapter.publishedAt}
                   </p>
                 </div>
-
-                <span className="ml-3 shrink-0 text-xs text-white/50">
-                  {chapter.readTime}
-                </span>
               </Link>
             );
           })}

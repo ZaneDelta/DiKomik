@@ -103,7 +103,7 @@ export default function ComicCard({ comic }: ComicCardProps) {
                 <span className="truncate">{chapter.chapterLabel}</span>
               </span>
               <span className="ml-2 shrink-0 text-[11px] text-white/45">
-                {chapter.readTime}
+                {chapter.publishedAt}
               </span>
             </Link>
           );
