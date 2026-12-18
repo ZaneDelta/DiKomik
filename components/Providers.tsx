@@ -12,7 +12,12 @@ import type { User } from "@supabase/supabase-js";
 import { CheckCircle2, Info, AlertCircle, X } from "lucide-react";
 import { dummyBanners, dummyComics, type Banner, type Comic } from "@/lib/data";
 import { fetchActiveBanners, fetchCatalogComics } from "@/lib/comics-db";
-import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  ensureFreshSupabaseSession,
+  getSupabaseClient,
+  isSupabaseConfigured,
+  markSessionFresh,
+} from "@/lib/supabase";
 
 export interface ReadingHistoryItem {
   comicSlug: string;
@@ -449,10 +454,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
     let active = true;
 
-    client.auth.getSession().then(({ data }) => {
+    client.auth.getSession().then(async ({ data }) => {
       if (!active) return;
-      const sessionUser = data.session?.user ?? null;
+      let sessionUser = data.session?.user ?? null;
       if (sessionUser) {
+        await ensureFreshSupabaseSession(client);
+        const { data: refreshed } = await client.auth.getSession();
+        if (!active) return;
+        sessionUser = refreshed.session?.user ?? sessionUser;
         setUser(toUserProfile(sessionUser));
         syncUserDataFromSupabase(sessionUser);
       } else {
@@ -461,14 +470,26 @@ export function Providers({ children }: { children: React.ReactNode }) {
       setAuthLoading(false);
     });
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        ensureFreshSupabaseSession(client).catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
+    } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
       const sessionUser = session?.user ?? null;
       if (sessionUser) {
+        if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+          markSessionFresh();
+        }
         setUser(toUserProfile(sessionUser));
-        syncUserDataFromSupabase(sessionUser);
+        if (event !== "TOKEN_REFRESHED") {
+          syncUserDataFromSupabase(sessionUser);
+        }
       } else {
         setUser(null);
       }
@@ -476,6 +497,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       subscription.unsubscribe();
     };
   }, [syncUserDataFromSupabase]);

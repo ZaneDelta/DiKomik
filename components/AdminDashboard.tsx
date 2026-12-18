@@ -31,7 +31,11 @@ import { useApp } from "@/components/Providers";
 import { ALL_CATEGORIES, ALL_GENRES, ALL_STATUSES, ALL_TYPES } from "@/lib/comics";
 import { slugify } from "@/lib/comics-db";
 import type { ComicCategory, ComicStatus, ComicType } from "@/lib/data";
-import { getSupabaseClient } from "@/lib/supabase";
+import {
+  ensureFreshSupabaseSession,
+  getSupabaseClient,
+  isJwtExpiredError,
+} from "@/lib/supabase";
 
 type AdminTab =
   | "overview"
@@ -226,6 +230,8 @@ export default function AdminDashboard() {
 
     setLoadingData(true);
     try {
+      await ensureFreshSupabaseSession(client);
+
       const [comicsRes, commentsRes, bannersRes, messagesRes, profilesRes] =
         await Promise.all([
           client
@@ -276,12 +282,19 @@ export default function AdminDashboard() {
       }
 
       // Check Cloudinary status for chapter page storage
-      const { data: sessionData } = await client.auth.getSession();
-      const accessToken = sessionData.session?.access_token;
+      let accessToken = await ensureFreshSupabaseSession(client);
       if (accessToken) {
-        const cldRes = await fetch("/api/admin/cloudinary-sign", {
+        let cldRes = await fetch("/api/admin/cloudinary-sign", {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
+        if (cldRes.status === 401) {
+          accessToken = await ensureFreshSupabaseSession(client, true);
+          if (accessToken) {
+            cldRes = await fetch("/api/admin/cloudinary-sign", {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            });
+          }
+        }
         if (cldRes.ok) {
           const info = (await cldRes.json()) as {
             configured: boolean;
@@ -350,13 +363,20 @@ export default function AdminDashboard() {
     const client = getSupabaseClient();
     if (!client) throw new Error("Klien penyimpanan tidak tersedia.");
 
+    const token = await ensureFreshSupabaseSession(client);
+    if (!token) {
+      throw new Error(
+        "Sesi admin sudah kedaluwarsa. Silakan keluar lalu masuk kembali."
+      );
+    }
+
     const ext = file.name.split(".").pop()?.toLowerCase() || "png";
     const safeName = `${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 8)}.${ext}`;
     const objectPath = `${folder}/${safeName}`;
 
-    const { error } = await client.storage
+    let { error } = await client.storage
       .from("comic-media")
       .upload(objectPath, file, {
         cacheControl: "3600",
@@ -364,7 +384,29 @@ export default function AdminDashboard() {
         contentType: file.type || undefined,
       });
 
+    if (error && isJwtExpiredError(error)) {
+      const refreshedToken = await ensureFreshSupabaseSession(client, true);
+      if (!refreshedToken) {
+        throw new Error(
+          "Sesi admin sudah kedaluwarsa. Silakan keluar lalu masuk kembali."
+        );
+      }
+      const retry = await client.storage
+        .from("comic-media")
+        .upload(objectPath, file, {
+          cacheControl: "3600",
+          upsert: true,
+          contentType: file.type || undefined,
+        });
+      error = retry.error;
+    }
+
     if (error) {
+      if (isJwtExpiredError(error)) {
+        throw new Error(
+          "Sesi admin kedaluwarsa atau jam perangkat tidak sinkron. Silakan sinkronkan jam perangkat lalu masuk ulang."
+        );
+      }
       throw new Error(`Gagal mengunggah gambar: ${error.message}`);
     }
 
@@ -382,14 +424,13 @@ export default function AdminDashboard() {
     const client = getSupabaseClient();
     if (!client) throw new Error("Sesi admin tidak tersedia.");
 
-    const { data: sessionData } = await client.auth.getSession();
-    const accessToken = sessionData.session?.access_token;
+    let accessToken = await ensureFreshSupabaseSession(client);
     if (!accessToken) {
       throw new Error("Sesi admin kedaluwarsa. Silakan masuk ulang.");
     }
 
     const folder = `dikomik/chapters/${comicSlug}/${chapterSlug}`;
-    const signRes = await fetch("/api/admin/cloudinary-sign", {
+    let signRes = await fetch("/api/admin/cloudinary-sign", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -397,6 +438,21 @@ export default function AdminDashboard() {
       },
       body: JSON.stringify({ folder }),
     });
+
+    if (signRes.status === 401) {
+      accessToken = await ensureFreshSupabaseSession(client, true);
+      if (!accessToken) {
+        throw new Error("Sesi admin kedaluwarsa. Silakan keluar lalu masuk ulang.");
+      }
+      signRes = await fetch("/api/admin/cloudinary-sign", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ folder }),
+      });
+    }
 
     const signData = (await signRes.json()) as {
       cloudName?: string;
@@ -476,6 +532,13 @@ export default function AdminDashboard() {
 
     setSavingComic(true);
     try {
+      const freshToken = await ensureFreshSupabaseSession(client);
+      if (!freshToken) {
+        throw new Error(
+          "Sesi admin sudah kedaluwarsa. Silakan keluar lalu masuk kembali."
+        );
+      }
+
       let finalCoverUrl = comicForm.coverUrl.trim();
       if (coverFile) {
         finalCoverUrl = await uploadToStorage(coverFile, `covers/${cleanSlug}`);
@@ -771,6 +834,13 @@ export default function AdminDashboard() {
     setSavingChapter(true);
     setChapterUploadProgress("");
     try {
+      const freshToken = await ensureFreshSupabaseSession(client);
+      if (!freshToken) {
+        throw new Error(
+          "Sesi admin sudah kedaluwarsa. Silakan keluar lalu masuk kembali."
+        );
+      }
+
       const uploadedUrls: string[] = [];
       for (let i = 0; i < pageFiles.length; i++) {
         setChapterUploadProgress(
@@ -990,6 +1060,13 @@ export default function AdminDashboard() {
 
     setSavingBanner(true);
     try {
+      const freshToken = await ensureFreshSupabaseSession(client);
+      if (!freshToken) {
+        throw new Error(
+          "Sesi admin sudah kedaluwarsa. Silakan keluar lalu masuk kembali."
+        );
+      }
+
       let url = bannerImageUrl.trim();
       if (bannerFile) {
         url = await uploadToStorage(bannerFile, "banners");
