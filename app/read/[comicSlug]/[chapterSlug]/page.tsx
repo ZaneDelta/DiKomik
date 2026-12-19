@@ -4,6 +4,7 @@ import ComicReader from "@/components/ComicReader";
 import { fetchChapterData } from "@/lib/comics-db";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 interface ReadChapterPageProps {
   params: {

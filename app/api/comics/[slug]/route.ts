@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { fetchComicBySlug } from "@/lib/comics-db";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 export async function GET(
   _request: Request,

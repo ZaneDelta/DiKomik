@@ -4,6 +4,7 @@ import { fetchCatalogComics } from "@/lib/comics-db";
 import type { ComicCategory, ComicStatus, ComicType } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);

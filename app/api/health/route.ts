@@ -4,6 +4,7 @@ import { fetchCatalogComics } from "@/lib/comics-db";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 export async function GET() {
   const cloudinaryConfigured = isCloudinaryServerConfigured();

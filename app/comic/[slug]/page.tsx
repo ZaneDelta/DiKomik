@@ -5,6 +5,7 @@ import { getRelatedComics } from "@/lib/comics";
 import { fetchCatalogComics, fetchComicBySlug } from "@/lib/comics-db";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 interface ComicPageProps {
   params: { slug: string };

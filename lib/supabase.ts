@@ -8,14 +8,38 @@ const supabaseAnonKey =
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
-let cachedClient: SupabaseClient | null = null;
+let cachedBrowserClient: SupabaseClient | null = null;
+let cachedServerClient: SupabaseClient | null = null;
+
+const serverNoStoreFetch: typeof fetch = (input, init) =>
+  fetch(input, {
+    ...init,
+    cache: "no-store",
+  });
 
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) {
     return null;
   }
-  if (!cachedClient) {
-    cachedClient = createClient(supabaseUrl, supabaseAnonKey, {
+
+  if (typeof window === "undefined") {
+    if (!cachedServerClient) {
+      cachedServerClient = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
+        global: {
+          fetch: serverNoStoreFetch,
+        },
+      });
+    }
+    return cachedServerClient;
+  }
+
+  if (!cachedBrowserClient) {
+    cachedBrowserClient = createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
@@ -23,7 +47,7 @@ export function getSupabaseClient(): SupabaseClient | null {
       },
     });
   }
-  return cachedClient;
+  return cachedBrowserClient;
 }
 
 export const supabase: SupabaseClient | null = getSupabaseClient();
