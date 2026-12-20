@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import ComicCard from "@/components/ComicCard";
 import { useApp } from "@/components/Providers";
-import { formatViews } from "@/lib/comics";
+import { formatRelativeTime, formatViews } from "@/lib/comics";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import type { Comic } from "@/lib/data";
 
@@ -376,7 +376,12 @@ export default function ComicDetailClient({
                   </div>
                   <p className="mt-0.5 truncate text-xs text-white/50">
                     {chapter.title ? `${chapter.title} • ` : ""}
-                    {chapter.publishedAt}
+                    {hydrated
+                      ? formatRelativeTime(
+                          chapter.publishedAt,
+                          chapter.createdAt
+                        )
+                      : chapter.publishedAt}
                   </p>
                 </div>
               </Link>
