@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MessageSquare, Send, Trash2 } from "lucide-react";
 import { useApp } from "@/components/Providers";
 import { formatRelativeTime } from "@/lib/comics";
@@ -12,6 +12,7 @@ interface CommentSectionProps {
   title?: string;
   placeholder?: string;
   className?: string;
+  lazyLoad?: boolean;
 }
 
 const MAX_COMMENT_LENGTH = 2000;
@@ -19,9 +20,10 @@ const MAX_COMMENT_LENGTH = 2000;
 export default function CommentSection({
   comicSlug,
   chapterSlug = null,
-  title,
+  title = "Komentar",
   placeholder,
   className = "mt-10 rounded-2xl border border-white/10 bg-surface p-5 sm:p-6",
+  lazyLoad = true,
 }: CommentSectionProps) {
   const {
     hydrated,
@@ -35,15 +37,52 @@ export default function CommentSection({
     deleteComment,
   } = useApp();
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const [activated, setActivated] = useState(!lazyLoad);
+  const [initialLoading, setInitialLoading] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
-    loadComments(comicSlug, chapterSlug);
+    setActivated(!lazyLoad);
+  }, [comicSlug, chapterSlug, lazyLoad]);
+
+  useEffect(() => {
+    if (activated) return;
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setActivated(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setActivated(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "120px 0px", threshold: 0.01 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activated]);
+
+  useEffect(() => {
+    if (!activated) return;
+    let active = true;
+    setInitialLoading(true);
+    loadComments(comicSlug, chapterSlug).finally(() => {
+      if (active) setInitialLoading(false);
+    });
     const unsubscribe = subscribeComments(comicSlug, chapterSlug);
-    return unsubscribe;
-  }, [comicSlug, chapterSlug, loadComments, subscribeComments]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [activated, comicSlug, chapterSlug, loadComments, subscribeComments]);
 
   const commentList = hydrated ? getComments(comicSlug, chapterSlug) : [];
   const hasMore = hydrated ? hasMoreComments(comicSlug, chapterSlug) : false;
@@ -66,8 +105,7 @@ export default function CommentSection({
     setLoadingMore(false);
   }
 
-  const headingTitle =
-    title ?? (chapterSlug ? "Komentar Chapter" : "Komentar Pembaca");
+  const headingTitle = title;
   const defaultPlaceholder =
     isSupabaseConfigured && !user
       ? "Masuk akun terlebih dahulu untuk mengirim komentar..."
@@ -77,6 +115,7 @@ export default function CommentSection({
 
   return (
     <section
+      ref={sectionRef}
       onClick={(e) => e.stopPropagation()}
       className={className}
     >
@@ -84,12 +123,14 @@ export default function CommentSection({
         <h2 className="flex items-center gap-2 font-display text-xl font-bold text-white">
           <MessageSquare className="h-5 w-5 text-accent" />
           <span>
-            {headingTitle} ({commentList.length}
-            {hasMore ? "+" : ""})
+            {headingTitle}
+            {activated
+              ? ` (${commentList.length}${hasMore ? "+" : ""})`
+              : ""}
           </span>
         </h2>
 
-        {isSupabaseConfigured && (
+        {isSupabaseConfigured && activated && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             Live
@@ -106,6 +147,9 @@ export default function CommentSection({
             rows={2}
             maxLength={MAX_COMMENT_LENGTH}
             value={commentText}
+            onFocus={() => {
+              if (!activated) setActivated(true);
+            }}
             onChange={(e) => setCommentText(e.target.value)}
             onKeyDown={(e) => {
               if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -140,7 +184,13 @@ export default function CommentSection({
       )}
 
       <div className="mt-5 space-y-3">
-        {commentList.length > 0 ? (
+        {!activated ? (
+          <p className="text-sm text-white/45">
+            Gulir ke bagian bawah untuk memuat komentar.
+          </p>
+        ) : initialLoading && commentList.length === 0 ? (
+          <p className="text-sm text-white/45">Memuat komentar...</p>
+        ) : commentList.length > 0 ? (
           commentList.map((comment) => (
             <div
               key={comment.id}

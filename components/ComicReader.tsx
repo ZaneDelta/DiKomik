@@ -505,7 +505,7 @@ export default function ComicReader({
         <CommentSection
           comicSlug={comic.slug}
           chapterSlug={chapter.slug}
-          title={`Komentar ${chapter.chapterLabel}`}
+          lazyLoad
           className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 sm:p-6"
         />
       </div>
