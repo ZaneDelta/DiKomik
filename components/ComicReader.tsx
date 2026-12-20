@@ -33,6 +33,89 @@ const WIDTH_CLASS: Record<ReaderWidth, string> = {
   full: "max-w-full",
 };
 
+interface ReaderPanelImageProps {
+  src: string;
+  alt: string;
+  pageNumber: number;
+  eager?: boolean;
+  rounded?: boolean;
+}
+
+function ReaderPanelImage({
+  src,
+  alt,
+  pageNumber,
+  eager = false,
+  rounded = false,
+}: ReaderPanelImageProps) {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [errored, setErrored] = useState(false);
+
+  useEffect(() => {
+    setLoaded(false);
+    setErrored(false);
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [src]);
+
+  return (
+    <div
+      className={`relative w-full overflow-hidden bg-[#091211] ${
+        rounded ? "rounded-lg" : ""
+      } ${!loaded && !errored ? "min-h-[75vh]" : ""}`}
+    >
+      {!loaded && !errored && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 border-b border-white/[0.04] bg-white/[0.02]">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/15 border-t-accent" />
+          <span className="text-xs font-medium text-white/40">
+            Memuat halaman {pageNumber}...
+          </span>
+        </div>
+      )}
+
+      {errored ? (
+        <div className="flex min-h-[220px] flex-col items-center justify-center gap-2.5 px-4 py-8 text-center">
+          <p className="text-xs text-white/55">
+            Gagal memuat gambar halaman {pageNumber}.
+          </p>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setErrored(false);
+              setLoaded(false);
+              if (imgRef.current) {
+                const sep = src.includes("?") ? "&" : "?";
+                imgRef.current.src = `${src}${sep}retry=${Date.now()}`;
+              }
+            }}
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10"
+          >
+            Muat Ulang Halaman
+          </button>
+        </div>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          ref={imgRef}
+          src={src}
+          alt={alt}
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setErrored(true)}
+          className={`block h-auto w-full select-none transition-opacity duration-200 ${
+            loaded ? "opacity-100" : "opacity-0"
+          } ${rounded ? "rounded-lg" : ""}`}
+        />
+      )}
+    </div>
+  );
+}
+
 export default function ComicReader({
   comic,
   chapter,
@@ -103,6 +186,8 @@ export default function ComicReader({
   // Track active page in Webtoon mode via IntersectionObserver
   useEffect(() => {
     if (readerSettings.mode !== "webtoon") return;
+    pageRefs.current = pageRefs.current.slice(0, chapter.pages.length);
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -114,7 +199,7 @@ export default function ComicReader({
           }
         }
       },
-      { threshold: 0.45 }
+      { rootMargin: "-35% 0px -35% 0px", threshold: 0 }
     );
 
     pageRefs.current.forEach((el) => {
@@ -122,7 +207,7 @@ export default function ComicReader({
     });
 
     return () => observer.disconnect();
-  }, [readerSettings.mode, chapter.slug]);
+  }, [readerSettings.mode, chapter.slug, chapter.pages.length]);
 
   const goPrevPageOrChapter = useCallback(() => {
     if (readerSettings.mode === "single") {
@@ -406,23 +491,24 @@ export default function ComicReader({
                 data-page-index={idx + 1}
                 className="w-full"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <ReaderPanelImage
                   src={pageSrc}
                   alt={`${comic.title} ${chapter.chapterLabel} Halaman ${idx + 1}`}
-                  loading={idx < 2 ? "eager" : "lazy"}
-                  className="block h-auto w-full select-none bg-[#091211]"
+                  pageNumber={idx + 1}
+                  eager={idx < 3}
                 />
               </div>
             ))}
           </div>
         ) : (
           <div className="relative flex flex-col items-center">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
+            <ReaderPanelImage
+              key={`${chapter.id}-single-${currentPage}`}
               src={chapter.pages[currentPage - 1]}
               alt={`${comic.title} ${chapter.chapterLabel} Halaman ${currentPage}`}
-              className="block h-auto w-full select-none rounded-lg bg-[#091211]"
+              pageNumber={currentPage}
+              eager
+              rounded
             />
 
             {/* Single Page Controls */}
