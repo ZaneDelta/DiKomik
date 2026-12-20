@@ -17,13 +17,14 @@ import {
 import type { ComicCategory } from "@/lib/data";
 
 const COMICS_PER_PAGE = 12;
+type HomeTabCategory = "All" | ComicCategory;
+const HOME_CATEGORIES: HomeTabCategory[] = ["All", ...ALL_CATEGORIES];
 
 export default function HomePage() {
   const { hydrated, catalogLoading, history, catalogComics, catalogBanners } =
     useApp();
 
-  const [activeCategory, setActiveCategory] =
-    useState<ComicCategory>("Project");
+  const [activeCategory, setActiveCategory] = useState<HomeTabCategory>("All");
   const [sortBy, setSortBy] = useState<SortOption>("latest");
   const [currentPage, setCurrentPage] = useState(1);
   const [featuredIndex, setFeaturedIndex] = useState(0);
@@ -37,26 +38,35 @@ export default function HomePage() {
   const activeFeatured = featuredList[featuredIndex] ?? featuredList[0];
 
   const categoryCounts = useMemo(() => {
-    return ALL_CATEGORIES.reduce(
-      (acc, cat) => {
-        acc[cat] = allComics.filter((c) => c.category === cat).length;
-        return acc;
-      },
-      {} as Record<ComicCategory, number>
-    );
+    const counts: Record<HomeTabCategory, number> = {
+      All: allComics.filter(
+        (c) => c.category === "Project" || c.category === "Mirror"
+      ).length,
+      Project: 0,
+      Mirror: 0,
+      OneShot: 0,
+    };
+    for (const cat of ALL_CATEGORIES) {
+      counts[cat] = allComics.filter((c) => c.category === cat).length;
+    }
+    return counts;
   }, [allComics]);
 
-  const filteredComics = useMemo(
-    () =>
-      filterComics(
-        {
-          category: activeCategory,
-          sort: sortBy,
-        },
-        allComics
-      ),
-    [activeCategory, allComics, sortBy]
-  );
+  const filteredComics = useMemo(() => {
+    const source =
+      activeCategory === "All"
+        ? allComics.filter(
+            (c) => c.category === "Project" || c.category === "Mirror"
+          )
+        : allComics;
+    return filterComics(
+      {
+        category: activeCategory === "All" ? "All" : activeCategory,
+        sort: sortBy,
+      },
+      source
+    );
+  }, [activeCategory, allComics, sortBy]);
 
   const totalPages = Math.max(
     1,
@@ -275,7 +285,7 @@ export default function HomePage() {
       {/* Category tabs + Sort */}
       <div className="mt-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          {ALL_CATEGORIES.map((category) => {
+          {HOME_CATEGORIES.map((category) => {
             const isActive = category === activeCategory;
             return (
               <button
@@ -349,6 +359,8 @@ export default function HomePage() {
           <h2 className="mt-4 font-display text-lg font-semibold text-white">
             {allComics.length === 0
               ? "Belum ada komik yang tayang"
+              : activeCategory === "All"
+              ? "Belum ada komik Project atau Mirror"
               : `Belum ada komik di kategori ${activeCategory}`}
           </h2>
           <p className="mt-1 max-w-md text-sm text-white/55">

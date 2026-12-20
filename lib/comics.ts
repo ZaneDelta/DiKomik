@@ -167,3 +167,42 @@ export function formatViews(views: number): string {
   }
   return String(views);
 }
+
+export function formatRelativeTime(
+  publishedAt: string,
+  createdAt?: string
+): string {
+  const publishedMs = Date.parse(`${publishedAt}T00:00:00`);
+  const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+
+  let targetMs = publishedMs;
+  if (!Number.isNaN(createdMs)) {
+    const dayDiffFromPublish = Number.isNaN(publishedMs)
+      ? 0
+      : Math.abs(createdMs - publishedMs) / (1000 * 60 * 60 * 24);
+    if (dayDiffFromPublish <= 1.05) {
+      targetMs = createdMs;
+    }
+  }
+
+  if (Number.isNaN(targetMs)) {
+    return publishedAt;
+  }
+
+  const diffMs = Math.max(0, Date.now() - targetMs);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "Baru saja";
+  if (mins < 60) return `${mins} menit`;
+
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} jam`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} hari`;
+  if (days < 30) return `${Math.floor(days / 7)} minggu`;
+
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} bulan`;
+
+  return `${Math.floor(days / 365)} tahun`;
+}

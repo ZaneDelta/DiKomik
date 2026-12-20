@@ -23,6 +23,7 @@ interface DbChapter {
   title: string;
   read_time: string;
   published_at: string;
+  created_at?: string;
   chapter_pages?: DbChapterPage[];
 }
 
@@ -72,6 +73,7 @@ function mapDbComic(row: DbComic): Comic {
         title: ch.title || "",
         readTime: ch.read_time || "5 menit",
         publishedAt: ch.published_at || new Date().toISOString().slice(0, 10),
+        createdAt: ch.created_at,
         pages: sortedPages,
       };
     })
@@ -109,7 +111,7 @@ export async function fetchCatalogComics(): Promise<Comic[]> {
     const { data, error } = await client
       .from("comics")
       .select(
-        "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, chapter_pages(page_number, image_url))"
+        "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, created_at, chapter_pages(page_number, image_url))"
       )
       .order("updated_at", { ascending: false });
 
@@ -132,7 +134,7 @@ export async function fetchComicBySlug(
       const { data, error } = await client
         .from("comics")
         .select(
-          "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, chapter_pages(page_number, image_url))"
+          "id, slug, title, alt_title, synopsis, author, artist, category, type, status, genres, rating, views, release_year, featured, cover_url, updated_at, chapters(id, slug, chapter_number, chapter_label, title, read_time, published_at, created_at, chapter_pages(page_number, image_url))"
         )
         .eq("slug", slug)
         .maybeSingle();

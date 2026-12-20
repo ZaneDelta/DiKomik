@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Bookmark, FileWarning, Star } from "lucide-react";
 import type { Comic } from "@/lib/data";
+import { formatRelativeTime } from "@/lib/comics";
 import { useApp } from "@/components/Providers";
 
 interface ComicCardProps {
@@ -103,7 +104,9 @@ export default function ComicCard({ comic }: ComicCardProps) {
                 <span className="truncate">{chapter.chapterLabel}</span>
               </span>
               <span className="ml-2 shrink-0 text-[11px] text-white/45">
-                {chapter.publishedAt}
+                {hydrated
+                  ? formatRelativeTime(chapter.publishedAt, chapter.createdAt)
+                  : chapter.publishedAt}
               </span>
             </Link>
           );

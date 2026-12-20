@@ -10,6 +10,7 @@ export interface Chapter {
   title: string;
   readTime: string;
   publishedAt: string;
+  createdAt?: string;
   pages: string[];
 }
 
