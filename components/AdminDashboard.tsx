@@ -15,6 +15,7 @@ import {
   Inbox,
   KeyRound,
   LayoutDashboard,
+  Link2,
   Lock,
   LogOut,
   MessageSquare,
@@ -23,6 +24,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -188,6 +190,11 @@ export default function AdminDashboard() {
     new Date().toISOString().slice(0, 10)
   );
   const [existingPageUrls, setExistingPageUrls] = useState<string[]>([]);
+  const [chapterInputMode, setChapterInputMode] = useState<"auto-link" | "upload">(
+    "upload"
+  );
+  const [chapterSourceUrl, setChapterSourceUrl] = useState("");
+  const [extractingLinks, setExtractingLinks] = useState(false);
   const [pageFiles, setPageFiles] = useState<File[]>([]);
   const [pageUrlsText, setPageUrlsText] = useState("");
   const [savingChapter, setSavingChapter] = useState(false);
@@ -760,6 +767,7 @@ export default function AdminDashboard() {
     setChapterTitle("");
     setChapterDate(new Date().toISOString().slice(0, 10));
     setExistingPageUrls([]);
+    setChapterSourceUrl("");
     setPageFiles([]);
     setPageUrlsText("");
   }
@@ -776,9 +784,92 @@ export default function AdminDashboard() {
       .sort((a, b) => a.page_number - b.page_number)
       .map((p) => p.image_url);
     setExistingPageUrls(sortedPages);
+    setChapterSourceUrl("");
     setPageFiles([]);
     setPageUrlsText("");
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function handleExtractChapterLinks(rawUrl?: string) {
+    const targetUrl = (rawUrl ?? chapterSourceUrl).trim();
+    if (!targetUrl) {
+      showToast("Masukkan link halaman chapter terlebih dahulu.", "error");
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      showToast("Sesi admin tidak tersedia.", "error");
+      return;
+    }
+
+    setExtractingLinks(true);
+    try {
+      let accessToken = await ensureFreshSupabaseSession(client);
+      if (!accessToken) {
+        throw new Error("Sesi admin kedaluwarsa. Silakan masuk ulang.");
+      }
+
+      let res = await fetch("/api/admin/extract-chapter-links", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ url: targetUrl }),
+      });
+
+      if (res.status === 401) {
+        accessToken = await ensureFreshSupabaseSession(client, true);
+        if (!accessToken) {
+          throw new Error("Sesi admin kedaluwarsa. Silakan keluar lalu masuk ulang.");
+        }
+        res = await fetch("/api/admin/extract-chapter-links", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ url: targetUrl }),
+        });
+      }
+
+      const data = (await res.json()) as {
+        links?: string[];
+        count?: number;
+        chapterNumber?: number;
+        chapterTitle?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.links || data.links.length === 0) {
+        throw new Error(
+          data.error ?? "Gagal mengambil link gambar dari halaman tersebut."
+        );
+      }
+
+      setPageUrlsText(data.links.join("\n"));
+
+      if (!editingChapterId && typeof data.chapterNumber === "number" && data.chapterNumber > 0) {
+        setChapterNumber(String(data.chapterNumber));
+        setChapterLabel(`Chapter ${String(data.chapterNumber).padStart(2, "0")}`);
+      }
+      if (!editingChapterId && data.chapterTitle) {
+        setChapterTitle(data.chapterTitle);
+      }
+
+      showToast(
+        `Berhasil mengambil ${data.links.length} link gambar halaman!`,
+        "success"
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal mengambil link gambar chapter.",
+        "error"
+      );
+    } finally {
+      setExtractingLinks(false);
+    }
   }
 
   function moveExistingPage(index: number, direction: -1 | 1) {
@@ -2526,89 +2617,191 @@ export default function AdminDashboard() {
                     </div>
                   )}
 
-                  <label className="block text-xs font-semibold text-white">
-                    {editingChapterId
-                      ? "Tambah Gambar Halaman Baru ke Cloudinary (opsional)"
-                      : "Upload Gambar Halaman ke Cloudinary (bisa pilih banyak file sekaligus)"}
-                  </label>
-                  {cloudinaryStatus.checked && !cloudinaryStatus.configured && (
-                    <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
-                      Cloudinary belum terhubung di Vercel. Tambahkan{" "}
-                      <code>CLOUDINARY_CLOUD_NAME</code>,{" "}
-                      <code>CLOUDINARY_API_KEY</code>, dan{" "}
-                      <code>CLOUDINARY_API_SECRET</code> di Environment
-                      Variables Vercel (atau tempel URL gambar di kotak bawah).
-                    </p>
-                  )}
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*"
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []).sort(
-                        (a, b) =>
-                          a.name.localeCompare(b.name, undefined, {
-                            numeric: true,
-                          })
-                      );
-                      setPageFiles((prev) => [...prev, ...files]);
-                    }}
-                    className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
-                  />
+                  <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => setChapterInputMode("upload")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        chapterInputMode === "upload"
+                          ? "bg-accent text-background"
+                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Upload File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChapterInputMode("auto-link")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        chapterInputMode === "auto-link"
+                          ? "bg-accent text-background"
+                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Auto Ambil dari Link
+                    </button>
+                  </div>
 
-                  {pageFiles.length > 0 && (
-                    <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
-                      {pageFiles.map((file, idx) => (
-                        <div
-                          key={`${file.name}-${idx}`}
-                          className="flex items-center justify-between gap-2 rounded-lg bg-black/30 px-3 py-1.5 text-xs"
-                        >
-                          <span className="truncate text-white/85">
-                            {idx + 1}. {file.name}
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => movePageFile(idx, -1)}
-                              disabled={idx === 0}
-                              className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
-                              aria-label="Geser naik"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => movePageFile(idx, 1)}
-                              disabled={idx === pageFiles.length - 1}
-                              className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
-                              aria-label="Geser turun"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPageFiles((prev) =>
-                                  prev.filter((_, i) => i !== idx)
-                                )
+                  {chapterInputMode === "auto-link" ? (
+                    <div className="space-y-2.5">
+                      <label className="block text-xs font-semibold text-white">
+                        Tempel Link Halaman Chapter (otomatis tarik semua link gambar)
+                      </label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <div className="relative flex-1">
+                          <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                          <input
+                            type="url"
+                            value={chapterSourceUrl}
+                            onChange={(e) => setChapterSourceUrl(e.target.value)}
+                            onPaste={(e) => {
+                              const pasted = e.clipboardData
+                                .getData("text")
+                                .trim();
+                              if (/^https?:\/\//i.test(pasted)) {
+                                setChapterSourceUrl(pasted);
+                                setTimeout(() => {
+                                  handleExtractChapterLinks(pasted);
+                                }, 50);
                               }
-                              className="rounded p-1 text-rose-300 hover:bg-rose-500/15"
-                              aria-label="Hapus file"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleExtractChapterLinks();
+                              }
+                            }}
+                            placeholder="https://s1.shinigami.mx/chapter/..."
+                            className="w-full rounded-lg border border-white/10 bg-background py-2 pl-8 pr-3 text-xs text-white placeholder:text-white/35 focus:border-accent focus:outline-none"
+                          />
                         </div>
-                      ))}
+                        <button
+                          type="button"
+                          onClick={() => handleExtractChapterLinks()}
+                          disabled={extractingLinks}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {extractingLinks ? "Mengambil..." : "Ambil Link"}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-white/50">
+                        Tempel link chapter lalu link gambar halaman otomatis masuk ke
+                        kotak URL di bawah (tanpa perlu jalankan script manual).
+                      </p>
                     </div>
+                  ) : (
+                    <>
+                      <label className="block text-xs font-semibold text-white">
+                        {editingChapterId
+                          ? "Tambah Gambar Halaman Baru ke Cloudinary (opsional)"
+                          : "Upload Gambar Halaman ke Cloudinary (bisa pilih banyak file sekaligus)"}
+                      </label>
+                      {cloudinaryStatus.checked && !cloudinaryStatus.configured && (
+                        <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
+                          Cloudinary belum terhubung di Vercel. Tambahkan{" "}
+                          <code>CLOUDINARY_CLOUD_NAME</code>,{" "}
+                          <code>CLOUDINARY_API_KEY</code>, dan{" "}
+                          <code>CLOUDINARY_API_SECRET</code> di Environment
+                          Variables Vercel (atau tempel URL gambar di kotak bawah).
+                        </p>
+                      )}
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files ?? []).sort(
+                            (a, b) =>
+                              a.name.localeCompare(b.name, undefined, {
+                                numeric: true,
+                              })
+                          );
+                          setPageFiles((prev) => [...prev, ...files]);
+                        }}
+                        className="block w-full text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-background"
+                      />
+
+                      {pageFiles.length > 0 && (
+                        <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                          {pageFiles.map((file, idx) => (
+                            <div
+                              key={`${file.name}-${idx}`}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-black/30 px-3 py-1.5 text-xs"
+                            >
+                              <span className="truncate text-white/85">
+                                {idx + 1}. {file.name}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => movePageFile(idx, -1)}
+                                  disabled={idx === 0}
+                                  className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
+                                  aria-label="Geser naik"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => movePageFile(idx, 1)}
+                                  disabled={idx === pageFiles.length - 1}
+                                  className="rounded p-1 text-white/60 hover:bg-white/10 disabled:opacity-30"
+                                  aria-label="Geser turun"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPageFiles((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  className="rounded p-1 text-rose-300 hover:bg-rose-500/15"
+                                  aria-label="Hapus file"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   )}
 
                   <div>
-                    <label className="mb-1 block text-[11px] text-white/55">
-                      Atau tempel URL gambar halaman (satu URL per baris):
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label className="block text-[11px] text-white/55">
+                        {chapterInputMode === "auto-link"
+                          ? "Hasil URL gambar halaman (satu URL per baris):"
+                          : "Atau tempel URL gambar halaman (satu URL per baris):"}
+                      </label>
+                      {pageUrlsText.trim() && (
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <span className="font-semibold text-accent">
+                            {
+                              pageUrlsText
+                                .split(/\r?\n/)
+                                .filter((u) => u.trim()).length
+                            }{" "}
+                            URL siap
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPageUrlsText("")}
+                            className="text-white/45 hover:text-rose-300"
+                          >
+                            Bersihkan
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <textarea
-                      rows={3}
+                      rows={4}
                       value={pageUrlsText}
                       onChange={(e) => setPageUrlsText(e.target.value)}
                       placeholder={"https://.../hal-1.jpg\nhttps://.../hal-2.jpg"}
