@@ -15,6 +15,7 @@ import {
   Rows,
   Settings,
 } from "lucide-react";
+import CommentSection from "@/components/CommentSection";
 import { useApp, type ReaderWidth } from "@/components/Providers";
 import type { Chapter, Comic } from "@/lib/data";
 
@@ -499,6 +500,14 @@ export default function ComicReader({
             )}
           </div>
         </div>
+
+        {/* Chapter Comments */}
+        <CommentSection
+          comicSlug={comic.slug}
+          chapterSlug={chapter.slug}
+          title={`Komentar ${chapter.chapterLabel}`}
+          className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 sm:p-6"
+        />
       </div>
 
       {/* Bottom Floating Toolbar */}

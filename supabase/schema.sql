@@ -88,9 +88,10 @@ create table if not exists public.comic_ratings (
 create table if not exists public.comments (
   id uuid primary key default gen_random_uuid(),
   comic_slug text not null,
+  chapter_slug text,
   user_id uuid not null references auth.users(id) on delete cascade,
   author_name text not null,
-  content text not null check (char_length(trim(content)) > 0),
+  content text not null check (char_length(trim(content)) between 1 and 2000),
   created_at timestamptz not null default now()
 );
 
@@ -157,7 +158,14 @@ create index if not exists idx_user_bookmarks_user_slug on public.user_bookmarks
 create index if not exists idx_reading_history_user_updated on public.reading_history(user_id, updated_at desc);
 create index if not exists idx_read_chapters_user_slug on public.read_chapters(user_id, comic_slug);
 create index if not exists idx_comic_ratings_user_slug on public.comic_ratings(user_id, comic_slug);
-create index if not exists idx_comments_slug_created on public.comments(comic_slug, created_at desc);
+create index if not exists idx_comments_comic_only
+  on public.comments(comic_slug, created_at desc, id desc)
+  where chapter_slug is null;
+create index if not exists idx_comments_chapter_created
+  on public.comments(comic_slug, chapter_slug, created_at desc, id desc)
+  where chapter_slug is not null;
+create index if not exists idx_comments_created_desc on public.comments(created_at desc);
+create index if not exists idx_comments_user_id on public.comments(user_id);
 create index if not exists idx_comics_category on public.comics(category);
 create index if not exists idx_chapters_comic_id on public.chapters(comic_id, chapter_number desc);
 
@@ -215,11 +223,13 @@ create policy "Public read comments" on public.comments
 
 drop policy if exists "Authenticated users insert own comments" on public.comments;
 create policy "Authenticated users insert own comments" on public.comments
-  for insert with check (auth.uid() = user_id);
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Users delete own comments" on public.comments;
 create policy "Users delete own comments" on public.comments
-  for delete using (auth.uid() = user_id);
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 -- Katalog publik opsional
 drop policy if exists "Public read comics" on public.comics;
@@ -564,3 +574,19 @@ $$;
 
 revoke execute on function public.record_comic_read(text, text) from public;
 grant execute on function public.record_comic_read(text, text) to anon, authenticated;
+
+-- ============================================================================
+-- 9. REALTIME SUBSCRIPTION FOR LIVE COMMENTS
+-- ============================================================================
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'comments'
+  ) then
+    alter publication supabase_realtime add table public.comments;
+  end if;
+end $$;

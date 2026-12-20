@@ -15,6 +15,7 @@ import { fetchActiveBanners, fetchCatalogComics } from "@/lib/comics-db";
 import {
   ensureFreshSupabaseSession,
   getSupabaseClient,
+  isJwtExpiredError,
   isSupabaseConfigured,
   markSessionFresh,
 } from "@/lib/supabase";
@@ -31,6 +32,7 @@ export interface ReadingHistoryItem {
 export interface CommentItem {
   id: string;
   userId?: string;
+  chapterSlug?: string | null;
   author: string;
   text: string;
   createdAt: string;
@@ -85,10 +87,21 @@ interface AppContextValue {
   ratings: Record<string, number>;
   rateComic: (slug: string, score: number) => void;
   comments: Record<string, CommentItem[]>;
-  getComments: (comicSlug: string) => CommentItem[];
-  loadComments: (comicSlug: string) => Promise<void>;
-  addComment: (comicSlug: string, text: string) => Promise<boolean>;
-  deleteComment: (comicSlug: string, commentId: string) => Promise<void>;
+  getComments: (comicSlug: string, chapterSlug?: string | null) => CommentItem[];
+  hasMoreComments: (comicSlug: string, chapterSlug?: string | null) => boolean;
+  loadComments: (comicSlug: string, chapterSlug?: string | null) => Promise<void>;
+  loadMoreComments: (comicSlug: string, chapterSlug?: string | null) => Promise<void>;
+  subscribeComments: (comicSlug: string, chapterSlug?: string | null) => () => void;
+  addComment: (
+    comicSlug: string,
+    text: string,
+    chapterSlug?: string | null
+  ) => Promise<boolean>;
+  deleteComment: (
+    comicSlug: string,
+    commentId: string,
+    chapterSlug?: string | null
+  ) => Promise<void>;
   readerSettings: ReaderSettings;
   updateReaderSettings: (partial: Partial<ReaderSettings>) => void;
   user: UserProfile | null;
@@ -139,6 +152,45 @@ const DEFAULT_COMMENTS: Record<string, CommentItem[]> = {
 };
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+const COMMENTS_PAGE_SIZE = 30;
+const MAX_COMMENT_LENGTH = 2000;
+
+function getCommentScopeKey(
+  comicSlug: string,
+  chapterSlug?: string | null
+): string {
+  return chapterSlug ? `${comicSlug}::${chapterSlug}` : comicSlug;
+}
+
+function mapDbCommentRow(row: Record<string, unknown>): CommentItem {
+  return {
+    id: row.id as string,
+    userId: row.user_id as string | undefined,
+    chapterSlug: (row.chapter_slug as string | null | undefined) ?? null,
+    author: row.author_name as string,
+    text: row.content as string,
+    createdAt: row.created_at as string,
+  };
+}
+
+function mergeCommentsUnique(
+  existing: CommentItem[],
+  incoming: CommentItem[]
+): CommentItem[] {
+  const byId = new Map<string, CommentItem>();
+  for (const item of existing) {
+    byId.set(item.id, item);
+  }
+  for (const item of incoming) {
+    byId.set(item.id, item);
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    const timeDiff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    if (timeDiff !== 0) return timeDiff;
+    return b.id.localeCompare(a.id);
+  });
+}
 
 function safeParse<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
@@ -239,6 +291,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [comments, setComments] = useState<Record<string, CommentItem[]>>(
     isSupabaseConfigured ? {} : DEFAULT_COMMENTS
   );
+  const [commentsHasMore, setCommentsHasMore] = useState<
+    Record<string, boolean>
+  >({});
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(
     DEFAULT_READER_SETTINGS
   );
@@ -726,41 +781,173 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   const getComments = useCallback(
-    (comicSlug: string) => comments[comicSlug] ?? [],
+    (comicSlug: string, chapterSlug?: string | null) =>
+      comments[getCommentScopeKey(comicSlug, chapterSlug)] ?? [],
     [comments]
   );
 
-  const loadComments = useCallback(async (comicSlug: string) => {
-    const client = getSupabaseClient();
-    if (!isSupabaseConfigured || !client) return;
+  const hasMoreComments = useCallback(
+    (comicSlug: string, chapterSlug?: string | null) =>
+      Boolean(commentsHasMore[getCommentScopeKey(comicSlug, chapterSlug)]),
+    [commentsHasMore]
+  );
 
-    const { data, error } = await client
-      .from("comments")
-      .select("id, user_id, author_name, content, created_at")
-      .eq("comic_slug", comicSlug)
-      .order("created_at", { ascending: false })
-      .limit(50);
+  const loadComments = useCallback(
+    async (comicSlug: string, chapterSlug?: string | null) => {
+      const client = getSupabaseClient();
+      if (!isSupabaseConfigured || !client) return;
 
-    if (!error && data) {
-      const mapped: CommentItem[] = data.map((row) => ({
-        id: row.id as string,
-        userId: row.user_id as string,
-        author: row.author_name as string,
-        text: row.content as string,
-        createdAt: row.created_at as string,
-      }));
-      setComments((prev) => ({
-        ...prev,
-        [comicSlug]: mapped,
-      }));
-    }
-  }, []);
+      const scopeKey = getCommentScopeKey(comicSlug, chapterSlug);
+      let query = client
+        .from("comments")
+        .select("id, user_id, chapter_slug, author_name, content, created_at")
+        .eq("comic_slug", comicSlug);
+
+      query = chapterSlug
+        ? query.eq("chapter_slug", chapterSlug)
+        : query.is("chapter_slug", null);
+
+      const { data, error } = await query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(COMMENTS_PAGE_SIZE + 1);
+
+      if (!error && data) {
+        const hasMore = data.length > COMMENTS_PAGE_SIZE;
+        const sliced = hasMore ? data.slice(0, COMMENTS_PAGE_SIZE) : data;
+        const mapped = sliced.map((row) =>
+          mapDbCommentRow(row as Record<string, unknown>)
+        );
+
+        setCommentsHasMore((prev) => ({ ...prev, [scopeKey]: hasMore }));
+        setComments((prev) => ({
+          ...prev,
+          [scopeKey]: mergeCommentsUnique(prev[scopeKey] ?? [], mapped),
+        }));
+      }
+    },
+    []
+  );
+
+  const loadMoreComments = useCallback(
+    async (comicSlug: string, chapterSlug?: string | null) => {
+      const client = getSupabaseClient();
+      if (!isSupabaseConfigured || !client) return;
+
+      const scopeKey = getCommentScopeKey(comicSlug, chapterSlug);
+      const currentList = comments[scopeKey] ?? [];
+      const oldest = currentList[currentList.length - 1];
+      if (!oldest) return;
+
+      let query = client
+        .from("comments")
+        .select("id, user_id, chapter_slug, author_name, content, created_at")
+        .eq("comic_slug", comicSlug)
+        .lt("created_at", oldest.createdAt);
+
+      query = chapterSlug
+        ? query.eq("chapter_slug", chapterSlug)
+        : query.is("chapter_slug", null);
+
+      const { data, error } = await query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(COMMENTS_PAGE_SIZE + 1);
+
+      if (!error && data) {
+        const hasMore = data.length > COMMENTS_PAGE_SIZE;
+        const sliced = hasMore ? data.slice(0, COMMENTS_PAGE_SIZE) : data;
+        const mapped = sliced.map((row) =>
+          mapDbCommentRow(row as Record<string, unknown>)
+        );
+
+        setCommentsHasMore((prev) => ({ ...prev, [scopeKey]: hasMore }));
+        setComments((prev) => ({
+          ...prev,
+          [scopeKey]: mergeCommentsUnique(prev[scopeKey] ?? [], mapped),
+        }));
+      }
+    },
+    [comments]
+  );
+
+  const subscribeComments = useCallback(
+    (comicSlug: string, chapterSlug?: string | null) => {
+      const client = getSupabaseClient();
+      if (!isSupabaseConfigured || !client) {
+        return () => {};
+      }
+
+      const scopeKey = getCommentScopeKey(comicSlug, chapterSlug);
+      const normalizedTargetChapter = chapterSlug ?? null;
+
+      const channel = client
+        .channel(`comments:${scopeKey}:${Math.random().toString(36).slice(2, 8)}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "comments",
+            filter: `comic_slug=eq.${comicSlug}`,
+          },
+          (payload) => {
+            const row = payload.new as Record<string, unknown> | null;
+            if (!row) return;
+            const rowChapter =
+              (row.chapter_slug as string | null | undefined) ?? null;
+            if (rowChapter !== normalizedTargetChapter) return;
+
+            const incoming = mapDbCommentRow(row);
+            setComments((prev) => ({
+              ...prev,
+              [scopeKey]: mergeCommentsUnique(prev[scopeKey] ?? [], [incoming]),
+            }));
+          }
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "DELETE",
+            schema: "public",
+            table: "comments",
+          },
+          (payload) => {
+            const oldRow = payload.old as { id?: string } | null;
+            const deletedId = oldRow?.id;
+            if (!deletedId) return;
+            setComments((prev) => {
+              const list = prev[scopeKey];
+              if (!list || !list.some((c) => c.id === deletedId)) return prev;
+              return {
+                ...prev,
+                [scopeKey]: list.filter((c) => c.id !== deletedId),
+              };
+            });
+          }
+        )
+        .subscribe();
+
+      return () => {
+        client.removeChannel(channel);
+      };
+    },
+    []
+  );
 
   const addComment = useCallback(
-    async (comicSlug: string, text: string) => {
+    async (comicSlug: string, text: string, chapterSlug?: string | null) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
+      if (trimmed.length > MAX_COMMENT_LENGTH) {
+        showToast(
+          `Komentar maksimal ${MAX_COMMENT_LENGTH} karakter.`,
+          "error"
+        );
+        return false;
+      }
 
+      const scopeKey = getCommentScopeKey(comicSlug, chapterSlug);
       const client = getSupabaseClient();
       if (isSupabaseConfigured && client) {
         if (!user) {
@@ -771,16 +958,36 @@ export function Providers({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        const { data, error } = await client
+        await ensureFreshSupabaseSession(client);
+
+        const payload = {
+          comic_slug: comicSlug,
+          chapter_slug: chapterSlug ?? null,
+          user_id: user.id,
+          author_name: user.name,
+          content: trimmed,
+        };
+
+        let { data, error } = await client
           .from("comments")
-          .insert({
-            comic_slug: comicSlug,
-            user_id: user.id,
-            author_name: user.name,
-            content: trimmed,
-          })
-          .select("id, user_id, author_name, content, created_at")
+          .insert(payload)
+          .select("id, user_id, chapter_slug, author_name, content, created_at")
           .single();
+
+        if (error && isJwtExpiredError(error)) {
+          const refreshed = await ensureFreshSupabaseSession(client, true);
+          if (refreshed) {
+            const retry = await client
+              .from("comments")
+              .insert(payload)
+              .select(
+                "id, user_id, chapter_slug, author_name, content, created_at"
+              )
+              .single();
+            data = retry.data;
+            error = retry.error;
+          }
+        }
 
         if (error || !data) {
           showToast(
@@ -790,17 +997,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        const created: CommentItem = {
-          id: data.id as string,
-          userId: data.user_id as string,
-          author: data.author_name as string,
-          text: data.content as string,
-          createdAt: data.created_at as string,
-        };
-
+        const created = mapDbCommentRow(data as Record<string, unknown>);
         setComments((prev) => ({
           ...prev,
-          [comicSlug]: [created, ...(prev[comicSlug] ?? [])],
+          [scopeKey]: mergeCommentsUnique(prev[scopeKey] ?? [], [created]),
         }));
         showToast("Komentar berhasil dikirim", "success");
         return true;
@@ -808,6 +1008,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
       const fallbackComment: CommentItem = {
         id: `c-${Date.now()}`,
+        chapterSlug: chapterSlug ?? null,
         author: user?.name || "Pembaca",
         text: trimmed,
         createdAt: new Date().toISOString(),
@@ -815,7 +1016,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       setComments((prev) => {
         const next = {
           ...prev,
-          [comicSlug]: [fallbackComment, ...(prev[comicSlug] ?? [])],
+          [scopeKey]: mergeCommentsUnique(prev[scopeKey] ?? [], [fallbackComment]),
         };
         persist(STORAGE_KEYS.comments, next);
         return next;
@@ -827,14 +1028,32 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   const deleteComment = useCallback(
-    async (comicSlug: string, commentId: string) => {
+    async (
+      comicSlug: string,
+      commentId: string,
+      chapterSlug?: string | null
+    ) => {
+      const scopeKey = getCommentScopeKey(comicSlug, chapterSlug);
       const client = getSupabaseClient();
       if (user && client) {
-        let query = client.from("comments").delete().eq("id", commentId);
-        if (!user.isAdmin) {
-          query = query.eq("user_id", user.id);
+        await ensureFreshSupabaseSession(client);
+
+        const buildDelete = () => {
+          let q = client.from("comments").delete().eq("id", commentId);
+          if (!user.isAdmin) {
+            q = q.eq("user_id", user.id);
+          }
+          return q;
+        };
+
+        let { error } = await buildDelete();
+        if (error && isJwtExpiredError(error)) {
+          const refreshed = await ensureFreshSupabaseSession(client, true);
+          if (refreshed) {
+            const retry = await buildDelete();
+            error = retry.error;
+          }
         }
-        const { error } = await query;
 
         if (error) {
           showToast("Gagal menghapus komentar.", "error");
@@ -844,7 +1063,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
       setComments((prev) => ({
         ...prev,
-        [comicSlug]: (prev[comicSlug] ?? []).filter((c) => c.id !== commentId),
+        [scopeKey]: (prev[scopeKey] ?? []).filter((c) => c.id !== commentId),
       }));
       showToast("Komentar dihapus", "info");
     },
@@ -1086,7 +1305,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
         rateComic,
         comments,
         getComments,
+        hasMoreComments,
         loadComments,
+        loadMoreComments,
+        subscribeComments,
         addComment,
         deleteComment,
         readerSettings,

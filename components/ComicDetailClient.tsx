@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -9,19 +9,16 @@ import {
   BookOpen,
   Edit3,
   Eye,
-  MessageSquare,
   Play,
   Search,
-  Send,
   Share2,
   Star,
-  Trash2,
   UserCheck,
 } from "lucide-react";
 import ComicCard from "@/components/ComicCard";
+import CommentSection from "@/components/CommentSection";
 import { useApp } from "@/components/Providers";
 import { formatRelativeTime, formatViews } from "@/lib/comics";
-import { isSupabaseConfigured } from "@/lib/supabase";
 import type { Comic } from "@/lib/data";
 
 interface ComicDetailClientProps {
@@ -43,22 +40,12 @@ export default function ComicDetailClient({
     getReadChapters,
     ratings,
     rateComic,
-    getComments,
-    loadComments,
-    addComment,
-    deleteComment,
     showToast,
   } = useApp();
 
   const [chapterQuery, setChapterQuery] = useState("");
   const [sortDesc, setSortDesc] = useState(true);
-  const [commentText, setCommentText] = useState("");
-  const [postingComment, setPostingComment] = useState(false);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
-
-  useEffect(() => {
-    loadComments(comic.slug);
-  }, [comic.slug, loadComments]);
 
   const bookmarked = hydrated ? isBookmarked(comic.slug) : false;
   const readList = hydrated ? getReadChapters(comic.slug) : [];
@@ -66,7 +53,6 @@ export default function ComicDetailClient({
     ? history.find((h) => h.comicSlug === comic.slug)
     : undefined;
   const userRating = hydrated ? ratings[comic.slug] : undefined;
-  const comicComments = hydrated ? getComments(comic.slug) : [];
   const liveComic = catalogComics.find((c) => c.slug === comic.slug);
   const displayRating = liveComic ? liveComic.rating : comic.rating;
   const displayViews = liveComic ? liveComic.views : comic.views;
@@ -98,17 +84,6 @@ export default function ComicDetailClient({
       showToast("Tautan komik disalin ke clipboard", "success");
     } catch {
       showToast("Salin tautan dari bilah alamat browser", "info");
-    }
-  }
-
-  async function handleCommentSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!commentText.trim() || postingComment) return;
-    setPostingComment(true);
-    const ok = await addComment(comic.slug, commentText);
-    setPostingComment(false);
-    if (ok) {
-      setCommentText("");
     }
   }
 
@@ -399,82 +374,7 @@ export default function ComicDetailClient({
       </section>
 
       {/* Comments */}
-      <section className="mt-10 rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
-        <h2 className="flex items-center gap-2 font-display text-xl font-bold text-white">
-          <MessageSquare className="h-5 w-5 text-accent" />
-          Komentar Pembaca ({comicComments.length})
-        </h2>
-
-        <form onSubmit={handleCommentSubmit} className="mt-4 flex flex-col gap-3 sm:flex-row">
-          <input
-            type="text"
-            value={commentText}
-            onChange={(e) => setCommentText(e.target.value)}
-            placeholder={
-              isSupabaseConfigured && !user
-                ? "Masuk akun terlebih dahulu untuk mengirim komentar..."
-                : "Tulis pendapatmu tentang komik ini..."
-            }
-            className="flex-1 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={postingComment}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            <Send className="h-4 w-4" />
-            {postingComment ? "Mengirim..." : "Kirim"}
-          </button>
-        </form>
-
-        {isSupabaseConfigured && !user && (
-          <p className="mt-2 text-xs text-white/50">
-            Klik ikon akun di pojok kanan atas untuk masuk terlebih dahulu
-            sebelum berkomentar.
-          </p>
-        )}
-
-        <div className="mt-5 space-y-3">
-          {comicComments.length > 0 ? (
-            comicComments.map((comment) => (
-              <div
-                key={comment.id}
-                className="rounded-xl border border-white/5 bg-white/[0.03] p-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-accent">
-                    {comment.author}
-                  </span>
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-[11px] text-white/40">
-                      {new Date(comment.createdAt).toLocaleDateString("id-ID", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </span>
-                    {user && (comment.userId === user.id || user.isAdmin) && (
-                      <button
-                        type="button"
-                        onClick={() => deleteComment(comic.slug, comment.id)}
-                        aria-label="Hapus komentar"
-                        className="text-white/40 transition-colors hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <p className="mt-1.5 text-sm text-white/85">{comment.text}</p>
-              </div>
-            ))
-          ) : (
-            <p className="text-sm text-white/45">
-              Belum ada komentar. Jadilah yang pertama berkomentar!
-            </p>
-          )}
-        </div>
-      </section>
+      <CommentSection comicSlug={comic.slug} />
 
       {/* Related Comics */}
       {related.length > 0 && (

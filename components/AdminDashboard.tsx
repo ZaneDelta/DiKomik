@@ -88,6 +88,7 @@ interface DbComicRow {
 interface DbCommentRow {
   id: string;
   comic_slug: string;
+  chapter_slug: string | null;
   user_id: string;
   author_name: string;
   content: string;
@@ -248,7 +249,9 @@ export default function AdminDashboard() {
             .order("updated_at", { ascending: false }),
           client
             .from("comments")
-            .select("id, comic_slug, user_id, author_name, content, created_at")
+            .select(
+              "id, comic_slug, chapter_slug, user_id, author_name, content, created_at"
+            )
             .order("created_at", { ascending: false })
             .limit(100),
           client
@@ -1437,7 +1440,8 @@ export default function AdminDashboard() {
       (c) =>
         c.author_name.toLowerCase().includes(q) ||
         c.content.toLowerCase().includes(q) ||
-        c.comic_slug.toLowerCase().includes(q)
+        c.comic_slug.toLowerCase().includes(q) ||
+        (c.chapter_slug ?? "").toLowerCase().includes(q)
     );
   }, [commentQuery, dbComments]);
 
@@ -1850,6 +1854,7 @@ export default function AdminDashboard() {
                         {c.author_name}{" "}
                         <span className="font-normal text-white/45">
                           pada {c.comic_slug}
+                          {c.chapter_slug ? ` (${c.chapter_slug})` : ""}
                         </span>
                       </p>
                       <p className="mt-1 line-clamp-2 text-xs text-white/80">
@@ -2998,10 +3003,16 @@ export default function AdminDashboard() {
                       </span>
                       <span className="text-white/35">•</span>
                       <Link
-                        href={`/comic/${c.comic_slug}`}
+                        href={
+                          c.chapter_slug
+                            ? `/read/${c.comic_slug}/${c.chapter_slug}`
+                            : `/comic/${c.comic_slug}`
+                        }
                         className="text-white/70 underline hover:text-accent"
                       >
-                        /comic/{c.comic_slug}
+                        {c.chapter_slug
+                          ? `/read/${c.comic_slug}/${c.chapter_slug}`
+                          : `/comic/${c.comic_slug}`}
                       </Link>
                       <span className="text-white/35">•</span>
                       <span className="text-white/45">
