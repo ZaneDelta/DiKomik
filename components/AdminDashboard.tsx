@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -11,6 +11,7 @@ import {
   Edit3,
   ExternalLink,
   FilePlus2,
+  Globe,
   Image as ImageIcon,
   Inbox,
   KeyRound,
@@ -32,6 +33,7 @@ import {
 import { useApp } from "@/components/Providers";
 import { ALL_CATEGORIES, ALL_GENRES, ALL_STATUSES, ALL_TYPES } from "@/lib/comics";
 import { slugify } from "@/lib/comics-db";
+import type { ScrapedSeriesChapterItem } from "@/lib/shinigami-scraper";
 import type { ComicCategory, ComicStatus, ComicType } from "@/lib/data";
 import {
   ensureFreshSupabaseSession,
@@ -191,11 +193,27 @@ export default function AdminDashboard() {
     new Date().toISOString().slice(0, 10)
   );
   const [existingPageUrls, setExistingPageUrls] = useState<string[]>([]);
-  const [chapterInputMode, setChapterInputMode] = useState<"auto-link" | "upload">(
-    "upload"
-  );
+  const [chapterInputMode, setChapterInputMode] = useState<
+    "upload" | "auto-link" | "scrape-series"
+  >("upload");
   const [chapterSourceUrl, setChapterSourceUrl] = useState("");
   const [extractingLinks, setExtractingLinks] = useState(false);
+  const [seriesSourceUrl, setSeriesSourceUrl] = useState("");
+  const [checkingSeries, setCheckingSeries] = useState(false);
+  const [seriesPreview, setSeriesPreview] = useState<{
+    seriesTitle?: string;
+    totalRemote: number;
+    chapters: ScrapedSeriesChapterItem[];
+  } | null>(null);
+  const [syncingSeries, setSyncingSeries] = useState(false);
+  const [seriesSyncProgress, setSeriesSyncProgress] = useState<{
+    done: number;
+    total: number;
+    added: number;
+    failed: number;
+    currentLabel: string;
+  } | null>(null);
+  const cancelSeriesSyncRef = useRef(false);
   const [pageFiles, setPageFiles] = useState<File[]>([]);
   const [pageUrlsText, setPageUrlsText] = useState("");
   const [savingChapter, setSavingChapter] = useState(false);
@@ -779,6 +797,9 @@ export default function AdminDashboard() {
     ch: NonNullable<DbComicRow["chapters"]>[number]
   ) {
     setEditingChapterId(ch.id);
+    if (chapterInputMode === "scrape-series") {
+      setChapterInputMode("upload");
+    }
     setChapterNumber(String(ch.chapter_number));
     setChapterLabel(ch.chapter_label);
     setChapterTitle(ch.title || "");
@@ -793,6 +814,50 @@ export default function AdminDashboard() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  async function postAdminApiJson<T>(
+    path: string,
+    payload: Record<string, unknown>
+  ): Promise<{ ok: boolean; data: T }> {
+    const client = getSupabaseClient();
+    if (!client) {
+      throw new Error("Sesi admin tidak tersedia.");
+    }
+
+    let accessToken = await ensureFreshSupabaseSession(client);
+    if (!accessToken) {
+      throw new Error("Sesi admin kedaluwarsa. Silakan masuk ulang.");
+    }
+
+    let res = await fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.status === 401) {
+      accessToken = await ensureFreshSupabaseSession(client, true);
+      if (!accessToken) {
+        throw new Error(
+          "Sesi admin kedaluwarsa. Silakan keluar lalu masuk ulang."
+        );
+      }
+      res = await fetch(path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const data = (await res.json()) as T;
+    return { ok: res.ok, data };
+  }
+
   async function handleExtractChapterLinks(rawUrl?: string) {
     const targetUrl = (rawUrl ?? chapterSourceUrl).trim();
     if (!targetUrl) {
@@ -800,52 +865,18 @@ export default function AdminDashboard() {
       return;
     }
 
-    const client = getSupabaseClient();
-    if (!client) {
-      showToast("Sesi admin tidak tersedia.", "error");
-      return;
-    }
-
     setExtractingLinks(true);
     try {
-      let accessToken = await ensureFreshSupabaseSession(client);
-      if (!accessToken) {
-        throw new Error("Sesi admin kedaluwarsa. Silakan masuk ulang.");
-      }
-
-      let res = await fetch("/api/admin/extract-chapter-links", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ url: targetUrl }),
-      });
-
-      if (res.status === 401) {
-        accessToken = await ensureFreshSupabaseSession(client, true);
-        if (!accessToken) {
-          throw new Error("Sesi admin kedaluwarsa. Silakan keluar lalu masuk ulang.");
-        }
-        res = await fetch("/api/admin/extract-chapter-links", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-          },
-          body: JSON.stringify({ url: targetUrl }),
-        });
-      }
-
-      const data = (await res.json()) as {
+      const { ok, data } = await postAdminApiJson<{
         links?: string[];
         count?: number;
         chapterNumber?: number;
         chapterTitle?: string;
+        publishedAt?: string;
         error?: string;
-      };
+      }>("/api/admin/extract-chapter-links", { url: targetUrl });
 
-      if (!res.ok || !data.links || data.links.length === 0) {
+      if (!ok || !data.links || data.links.length === 0) {
         throw new Error(
           data.error ?? "Gagal mengambil link gambar dari halaman tersebut."
         );
@@ -853,12 +884,23 @@ export default function AdminDashboard() {
 
       setPageUrlsText(data.links.join("\n"));
 
-      if (!editingChapterId && typeof data.chapterNumber === "number" && data.chapterNumber > 0) {
+      if (
+        !editingChapterId &&
+        typeof data.chapterNumber === "number" &&
+        data.chapterNumber >= 0
+      ) {
         setChapterNumber(String(data.chapterNumber));
-        setChapterLabel(`Chapter ${String(data.chapterNumber).padStart(2, "0")}`);
+        setChapterLabel(
+          Number.isInteger(data.chapterNumber)
+            ? `Chapter ${String(data.chapterNumber).padStart(2, "0")}`
+            : `Chapter ${data.chapterNumber}`
+        );
       }
       if (!editingChapterId && data.chapterTitle) {
         setChapterTitle(data.chapterTitle);
+      }
+      if (!editingChapterId && data.publishedAt) {
+        setChapterDate(data.publishedAt);
       }
 
       showToast(
@@ -872,6 +914,209 @@ export default function AdminDashboard() {
       );
     } finally {
       setExtractingLinks(false);
+    }
+  }
+
+  async function handleCheckSeries(rawUrl?: string) {
+    const targetUrl = (rawUrl ?? seriesSourceUrl).trim();
+    if (!targetUrl) {
+      showToast("Masukkan link halaman series terlebih dahulu.", "error");
+      return;
+    }
+
+    setCheckingSeries(true);
+    setSeriesSyncProgress(null);
+    try {
+      const { ok, data } = await postAdminApiJson<{
+        seriesTitle?: string;
+        total?: number;
+        chapters?: ScrapedSeriesChapterItem[];
+        error?: string;
+      }>("/api/admin/extract-series-chapters", { url: targetUrl });
+
+      if (!ok || !data.chapters || data.chapters.length === 0) {
+        throw new Error(
+          data.error ?? "Gagal mengambil daftar chapter dari series tersebut."
+        );
+      }
+
+      setSeriesPreview({
+        seriesTitle: data.seriesTitle,
+        totalRemote: data.total ?? data.chapters.length,
+        chapters: data.chapters,
+      });
+
+      const existingNums = new Set(
+        (selectedComic?.chapters ?? []).map((ch) => Number(ch.chapter_number))
+      );
+      const existingSlugs = new Set(
+        (selectedComic?.chapters ?? []).map((ch) => ch.slug)
+      );
+      const missingCount = data.chapters.filter(
+        (ch) => !existingNums.has(ch.chapterNumber) && !existingSlugs.has(ch.slug)
+      ).length;
+
+      showToast(
+        missingCount > 0
+          ? `Ditemukan ${data.chapters.length} chapter (${missingCount} belum ada di web)`
+          : `Semua ${data.chapters.length} chapter sudah ada di web!`,
+        missingCount > 0 ? "success" : "info"
+      );
+    } catch (err) {
+      setSeriesPreview(null);
+      showToast(
+        err instanceof Error ? err.message : "Gagal memeriksa daftar chapter.",
+        "error"
+      );
+    } finally {
+      setCheckingSeries(false);
+    }
+  }
+
+  async function handleSyncSeriesChapters() {
+    const client = getSupabaseClient();
+    const targetComic = dbComics.find((c) => c.id === selectedComicId);
+    if (!client || !targetComic) {
+      showToast("Pilih komik terlebih dahulu.", "error");
+      return;
+    }
+
+    if (!seriesPreview || missingSeriesChapters.length === 0) {
+      showToast("Tidak ada chapter baru yang perlu diambil.", "info");
+      return;
+    }
+
+    const queue = [...missingSeriesChapters];
+    const total = queue.length;
+    cancelSeriesSyncRef.current = false;
+    setSyncingSeries(true);
+    setSeriesSyncProgress({
+      done: 0,
+      total,
+      added: 0,
+      failed: 0,
+      currentLabel: queue[0]?.chapterLabel ?? "",
+    });
+
+    let done = 0;
+    let added = 0;
+    let failed = 0;
+    let cursor = 0;
+
+    try {
+      await ensureFreshSupabaseSession(client);
+
+      const worker = async () => {
+        while (true) {
+          if (cancelSeriesSyncRef.current) return;
+          const idx = cursor++;
+          if (idx >= total) return;
+
+          const item = queue[idx];
+          if (idx > 0 && idx % 20 === 0) {
+            await ensureFreshSupabaseSession(client);
+          }
+
+          setSeriesSyncProgress({
+            done,
+            total,
+            added,
+            failed,
+            currentLabel: item.chapterLabel,
+          });
+
+          try {
+            const { ok, data } = await postAdminApiJson<{
+              links?: string[];
+              chapterTitle?: string;
+              publishedAt?: string;
+              error?: string;
+            }>("/api/admin/extract-chapter-links", { url: item.chapterUrl });
+
+            if (!ok || !data.links || data.links.length === 0) {
+              failed += 1;
+            } else {
+              const { data: chapterRow, error: chErr } = await client
+                .from("chapters")
+                .insert({
+                  comic_id: targetComic.id,
+                  slug: item.slug,
+                  chapter_number: item.chapterNumber,
+                  chapter_label: item.chapterLabel,
+                  title: item.title || data.chapterTitle || "",
+                  published_at: data.publishedAt || item.publishedAt,
+                })
+                .select("id")
+                .single();
+
+              if (chErr || !chapterRow) {
+                failed += 1;
+              } else {
+                const pageRows = data.links.map((imageUrl, pageIdx) => ({
+                  chapter_id: chapterRow.id as string,
+                  page_number: pageIdx + 1,
+                  image_url: imageUrl,
+                }));
+
+                const { error: pagesErr } = await client
+                  .from("chapter_pages")
+                  .insert(pageRows);
+
+                if (pagesErr) {
+                  await client
+                    .from("chapters")
+                    .delete()
+                    .eq("id", chapterRow.id as string);
+                  failed += 1;
+                } else {
+                  added += 1;
+                }
+              }
+            }
+          } catch {
+            failed += 1;
+          } finally {
+            done += 1;
+            setSeriesSyncProgress({
+              done,
+              total,
+              added,
+              failed,
+              currentLabel: item.chapterLabel,
+            });
+          }
+        }
+      };
+
+      const concurrency = Math.min(3, total);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      if (added > 0) {
+        await client
+          .from("comics")
+          .update({ updated_at: new Date().toISOString() })
+          .eq("id", targetComic.id);
+        await Promise.all([loadAllAdminData(), refreshCatalog()]);
+      }
+
+      if (cancelSeriesSyncRef.current) {
+        showToast(
+          `Dihentikan. ${added} chapter berhasil ditambahkan sebelum berhenti.`,
+          "info"
+        );
+      } else if (failed === 0) {
+        showToast(
+          `Selesai! ${added} chapter baru berhasil diambil & dipublikasikan.`,
+          "success"
+        );
+      } else {
+        showToast(
+          `Selesai: ${added} chapter masuk, ${failed} chapter gagal diambil.`,
+          added > 0 ? "info" : "error"
+        );
+      }
+    } finally {
+      setSyncingSeries(false);
     }
   }
 
@@ -903,7 +1148,9 @@ export default function AdminDashboard() {
 
     const label =
       chapterLabel.trim() || `Chapter ${String(num).padStart(2, "0")}`;
-    const chSlug = slugify(label) || `chapter-${num}`;
+    const chSlug =
+      slugify(label.replace(/\./g, "-")) ||
+      `chapter-${String(num).replace(/\./g, "-")}`;
 
     const manualUrls = pageUrlsText
       .split(/\r?\n/)
@@ -1409,6 +1656,19 @@ export default function AdminDashboard() {
     () => dbComics.find((c) => c.id === selectedComicId),
     [dbComics, selectedComicId]
   );
+
+  const missingSeriesChapters = useMemo(() => {
+    if (!seriesPreview) return [];
+    const existingNums = new Set(
+      (selectedComic?.chapters ?? []).map((ch) => Number(ch.chapter_number))
+    );
+    const existingSlugs = new Set(
+      (selectedComic?.chapters ?? []).map((ch) => ch.slug)
+    );
+    return seriesPreview.chapters.filter(
+      (ch) => !existingNums.has(ch.chapterNumber) && !existingSlugs.has(ch.slug)
+    );
+  }, [selectedComic, seriesPreview]);
 
   const filteredDbComics = useMemo(() => {
     const q = comicSearch.trim().toLowerCase();
@@ -2495,7 +2755,8 @@ export default function AdminDashboard() {
                       setSelectedComicId(e.target.value);
                       resetChapterForm(1);
                     }}
-                    className="w-full rounded-lg border border-white/10 bg-background px-3 py-2.5 text-sm text-white focus:border-accent focus:outline-none"
+                    disabled={syncingSeries}
+                    className="w-full rounded-lg border border-white/10 bg-background px-3 py-2.5 text-sm text-white focus:border-accent focus:outline-none disabled:opacity-50"
                   >
                     {dbComics.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -2505,6 +2766,213 @@ export default function AdminDashboard() {
                   </select>
                 </div>
 
+                {!editingChapterId && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-2">
+                    <button
+                      type="button"
+                      disabled={syncingSeries}
+                      onClick={() => setChapterInputMode("upload")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        chapterInputMode === "upload"
+                          ? "bg-accent text-background"
+                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Upload File
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingSeries}
+                      onClick={() => setChapterInputMode("auto-link")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        chapterInputMode === "auto-link"
+                          ? "bg-accent text-background"
+                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Auto Ambil 1 Chapter
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingSeries}
+                      onClick={() => setChapterInputMode("scrape-series")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        chapterInputMode === "scrape-series"
+                          ? "bg-accent text-background"
+                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      Scrape 1 Series
+                    </button>
+                  </div>
+                )}
+
+                {!editingChapterId && chapterInputMode === "scrape-series" ? (
+                  <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-white">
+                        Tempel Link Halaman Series (ambil semua chapter yang belum
+                        ada di DiKOMIK)
+                      </label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <div className="relative flex-1">
+                          <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                          <input
+                            type="url"
+                            value={seriesSourceUrl}
+                            disabled={syncingSeries}
+                            onChange={(e) => setSeriesSourceUrl(e.target.value)}
+                            onPaste={(e) => {
+                              const pasted = e.clipboardData
+                                .getData("text")
+                                .trim();
+                              if (/^https?:\/\//i.test(pasted)) {
+                                setSeriesSourceUrl(pasted);
+                                setTimeout(() => {
+                                  handleCheckSeries(pasted);
+                                }, 50);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleCheckSeries();
+                              }
+                            }}
+                            placeholder="https://s2.shinigami.mx/series/..."
+                            className="w-full rounded-lg border border-white/10 bg-background py-2 pl-8 pr-3 text-xs text-white placeholder:text-white/35 focus:border-accent focus:outline-none disabled:opacity-50"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCheckSeries()}
+                          disabled={checkingSeries || syncingSeries}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                        >
+                          <Globe className="h-3.5 w-3.5" />
+                          {checkingSeries ? "Memeriksa..." : "Cek Series"}
+                        </button>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-white/50">
+                        Sistem otomatis membandingkan nomor chapter dari sumber dengan
+                        chapter yang sudah tayang pada komik{" "}
+                        <span className="font-semibold text-white/80">
+                          {selectedComic?.title}
+                        </span>
+                        , lalu hanya mengunggah chapter yang belum ada.
+                      </p>
+                    </div>
+
+                    {seriesPreview && (
+                      <div className="space-y-3 rounded-xl border border-white/10 bg-black/25 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-semibold text-white">
+                              {seriesPreview.seriesTitle || "Daftar Chapter Sumber"}
+                            </p>
+                            <p className="text-[11px] text-white/55">
+                              Total di sumber: {seriesPreview.totalRemote} • Sudah ada:{" "}
+                              {seriesPreview.totalRemote -
+                                missingSeriesChapters.length}{" "}
+                              •{" "}
+                              <span className="font-semibold text-accent">
+                                Belum ada: {missingSeriesChapters.length} chapter
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {missingSeriesChapters.length > 0 ? (
+                          <>
+                            <div className="max-h-36 overflow-y-auto rounded-lg border border-white/10 bg-background/60 p-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {missingSeriesChapters.slice(0, 60).map((ch) => (
+                                  <span
+                                    key={ch.chapterId}
+                                    className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-white/80"
+                                  >
+                                    {ch.chapterLabel}
+                                  </span>
+                                ))}
+                                {missingSeriesChapters.length > 60 && (
+                                  <span className="rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent">
+                                    +{missingSeriesChapters.length - 60} chapter lainnya
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {seriesSyncProgress && (
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-[11px] text-white/75">
+                                  <span>
+                                    Memproses{" "}
+                                    <span className="font-semibold text-accent">
+                                      {seriesSyncProgress.currentLabel}
+                                    </span>{" "}
+                                    ({seriesSyncProgress.done} /{" "}
+                                    {seriesSyncProgress.total})
+                                  </span>
+                                  <span>
+                                    +{seriesSyncProgress.added} masuk
+                                    {seriesSyncProgress.failed > 0
+                                      ? ` • ${seriesSyncProgress.failed} gagal`
+                                      : ""}
+                                  </span>
+                                </div>
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                                  <div
+                                    className="h-full bg-accent transition-all duration-200"
+                                    style={{
+                                      width: `${Math.round(
+                                        (seriesSyncProgress.done /
+                                          Math.max(1, seriesSyncProgress.total)) *
+                                          100
+                                      )}%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={handleSyncSeriesChapters}
+                                disabled={syncingSeries}
+                                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-accent py-2.5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                              >
+                                <Sparkles className="h-4 w-4" />
+                                {syncingSeries
+                                  ? `Mengambil Chapter (${seriesSyncProgress?.done ?? 0}/${seriesSyncProgress?.total ?? missingSeriesChapters.length})...`
+                                  : `Ambil & Publikasikan ${missingSeriesChapters.length} Chapter Baru`}
+                              </button>
+                              {syncingSeries && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    cancelSeriesSyncRef.current = true;
+                                  }}
+                                  className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+                                >
+                                  Hentikan
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <p className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                            Semua chapter dari series ini sudah tayang di DiKOMIK!
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-white/70">
@@ -2621,33 +3089,6 @@ export default function AdminDashboard() {
                       </div>
                     </div>
                   )}
-
-                  <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-3">
-                    <button
-                      type="button"
-                      onClick={() => setChapterInputMode("upload")}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        chapterInputMode === "upload"
-                          ? "bg-accent text-background"
-                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      Upload File
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChapterInputMode("auto-link")}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        chapterInputMode === "auto-link"
-                          ? "bg-accent text-background"
-                          : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Auto Ambil dari Link
-                    </button>
-                  </div>
 
                   {chapterInputMode === "auto-link" ? (
                     <div className="space-y-2.5">
@@ -2827,6 +3268,8 @@ export default function AdminDashboard() {
                     ? "Simpan Perubahan Chapter"
                     : "Publikasikan Chapter"}
                 </button>
+                  </>
+                )}
               </>
             )}
           </form>
